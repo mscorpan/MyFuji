@@ -127,14 +127,17 @@ function renderCur() {
   $('curSub').textContent = `C${p.slot} · ${simShort(p.values.filmSimulation)}`
 }
 
-// миниатюры пресетов на общем эталоне
-let thumbSrc: ImageData | null = null
-async function loadThumbSrc() {
-  const r = await getRef('__thumbs__')
+// миниатюры: у каждого пресета своё фото (если задано), иначе общий эталон
+let thumbSrc: Map<string, ImageData> | null = null
+async function thumbFor(id: string): Promise<ImageData> {
+  thumbSrc ??= new Map()
+  const hit = thumbSrc.get(id); if (hit) return hit
+  const r = await getRef(id)
   let img: ImageData
   if (r.blob) { try { const bm = await createImageBitmap(r.blob); img = fitData(bm, bm.width, bm.height, 300) } catch { img = fitData0() } }
   else img = fitData0()
-  thumbSrc = img
+  thumbSrc.set(id, img)
+  return img
 }
 function fitData0(): ImageData {
   refData ??= drawReference()
@@ -143,12 +146,11 @@ function fitData0(): ImageData {
   return fitData(c, c.width, c.height, 300)
 }
 async function drawThumbs(only?: string) {
-  if (!thumbSrc) await loadThumbSrc()
-  const src = thumbSrc!
   for (const p of lib) {
     if (only && p.id !== only) continue
     const cv = document.querySelector<HTMLCanvasElement>(`canvas[data-th="${p.id}"]`)
     if (!cv) continue
+    const src = await thumbFor(p.id)
     cv.width = src.width; cv.height = src.height
     cv.getContext('2d')!.putImageData(simulate(src, p.values), 0, 0)
   }
@@ -436,6 +438,7 @@ $<HTMLInputElement>('photoIn').onchange = async e => {
     const blob: Blob = await new Promise(r => c.toBlob(b => r(b!), 'image/jpeg', 0.9))
     $('pvNote').textContent = 'Сохранение фото…'
     await setOwn(selId, blob)
+    thumbSrc = null; void drawThumbs()
     exactMode = false
     await loadPreviewSource()
   } catch (err) { info('Не удалось сохранить фото', `<p>${String(err).includes('no-assets') ? 'Хранилище фото недоступно в этом окне.' : 'Выберите JPEG или PNG.'}</p>`); note() }
@@ -446,7 +449,7 @@ $('pvAll').onclick = async () => {
 }
 $('pvRef').onclick = async () => {
   if (exactMode) { exactMode = false; await loadPreviewSource(); return }
-  await removeOwn(selId); await loadPreviewSource()
+  await removeOwn(selId); thumbSrc = null; void drawThumbs(); await loadPreviewSource()
 }
 
 // ---------- камера ----------
