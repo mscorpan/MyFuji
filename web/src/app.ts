@@ -1,7 +1,8 @@
 // Пресеты X-H2 — библиотека пресетов, просмотр, запись в слоты C1–C7.
 // Протокол камеры (ptp/, profile/, util/, preset-url.ts) — из FilmKit (MIT, eggricesoy/filmkit).
 
-import { isAndroidApp, saveText, saveBytes, lastDiag } from './usb-bridge.ts'
+import { hasWifi, netApi } from './net.ts'
+import { isAndroidApp, isDesktopApp, saveText, saveBytes, lastDiag } from './usb-bridge.ts'
 import { FujiCamera, type PresetData, type RawProp } from './ptp/session.ts'
 import { USBTransport } from './ptp/transport.ts'
 import { FilmSim, FilmSimLabels, WBMode, MONOCHROME_SIMS, GrainEffect } from './profile/enums.ts'
@@ -504,6 +505,34 @@ function camText() {
 
 $('btnConnect').onclick = async () => {
   if (cam.connected) { liveOn = false; await cam.disconnect(); slotData = []; if (shootMode) shootStatus(); exactMode = false; renderSlots(); camText(); setBusy(false); void loadPreviewSource(); return }
+  if (hasWifi()) {
+    const K = 'myfuji:wifiHost'
+    let host = ''; try { host = localStorage.getItem(K) ?? '' } catch { /* ignore */ }
+    const how = await modal('Подключение камеры', `<p><b>USB</b> — кабелем. <b>Wi-Fi</b> — камера в режиме беспроводной съёмки с привязкой, в той же сети, что и это устройство.</p>
+      <div class="fl">IP-адрес камеры (для Wi-Fi)<input id="wfHost" value="${esc(host)}" placeholder="например 192.168.1.50" inputmode="decimal" autocomplete="off"></div>
+      <p class="mute" id="wfScan" style="font-size:12px">Не знаете адрес — нажмите «Найти камеру».</p>`,
+      [{ label: 'Отмена', value: '' }, { label: 'Найти камеру', value: 'scan' }, { label: 'Wi-Fi', value: 'wifi' }, { label: 'USB', primary: true, value: 'usb' }])
+    let ip = ($<HTMLInputElement>('wfHost')?.value ?? '').trim()
+    if (!how) return
+    if (how === 'scan') {
+      setBusy(true, 'Поиск камеры в сети…')
+      const found = await netApi()!.scan(55740, 400).catch(() => [] as string[])
+      setBusy(false)
+      if (!found.length) return info('Камера не найдена', '<p>В сети нет камеры, принимающей подключение. Проверьте, что камера в режиме беспроводной съёмки с привязкой и подключена к той же сети Wi-Fi.</p>')
+      ip = found[0]
+      if (!await ask('Найдена камера', `<p>${found.map(esc).join(', ')}</p><p>Подключиться к ${esc(ip)}?</p>`, 'Подключить')) return
+    } else if (how === 'usb') { ip = '' }
+    if (how !== 'usb') {
+      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return info('Нужен IP-адрес', '<p>Введите IP-адрес камеры или нажмите «Найти камеру».</p>')
+      try { localStorage.setItem(K, ip) } catch { /* ignore */ }
+      setBusy(true, 'Подключение по Wi-Fi… Если камера спросит — подтвердите на ней.')
+      const r = await cam.connectWifi(netApi()!, ip).catch(e => ({ ok: false as const, error: String(e) }))
+      camText(); setBusy(false)
+      if (!r.ok) return info('Не удалось подключиться по Wi-Fi', `<p>${esc(r.error)}</p><p class="mute">Камера включена, в режиме беспроводной съёмки с привязкой, в той же сети; адрес ${esc(ip)}.</p>`)
+      showTab('shoot')
+      return
+    }
+  }
   if (!USBTransport.isSupported()) {
     info('USB недоступен', '<p>Этот браузер или это окно не даёт доступа к USB.</p><ul><li>Используйте Google Chrome (ПК или Android).</li><li>Если страница открыта внутри другого приложения, откройте файл приложения прямо в Chrome.</li></ul><p>Запасной вариант: «Открыть в FilmKit» отправляет пресет в FilmKit, который пишет его в камеру.</p>')
     return
@@ -1006,14 +1035,18 @@ ready = true
 renderList(); renderEditor(); camText(); renderSlots(); setBusy(false)
 void loadPreviewSource()
 void initPhotos(() => { thumbSrc = null; void drawThumbs(); if (!exactMode) void loadPreviewSource() })
-if (isAndroidApp) {
+if (isAndroidApp || isDesktopApp) {
   const r = document.createElement('div'); r.className = 'row'
   r.innerHTML = `<button id="btnUpd">Проверить обновления</button>`
   $('sub-slots').appendChild(r)
   const v = document.createElement('p'); v.className = 'mute'; v.style.cssText = 'font-size:12px;margin:10px 0 0'
-  v.textContent = 'MyFuji для Android, версия ' + (window.MyFujiApp?.version() ?? '')
+  v.textContent = (isDesktopApp ? 'MyFuji для Windows, версия ' : 'MyFuji для Android, версия ') + (window.MyFujiApp?.version() ?? '')
   $('sub-slots').appendChild(v)
   $('btnUpd').onclick = () => window.MyFujiApp?.checkUpdates()
+  window.addEventListener('myfuji-message', e => { void info('MyFuji', `<p>${esc(String((e as CustomEvent).detail))}</p>`) })
+  ;(window as unknown as { __desktopUpdate: () => void }).__desktopUpdate = async () => {
+    if (await ask('Обновление готово', '<p>Новая версия MyFuji загружена. Перезапустить сейчас?</p>', 'Перезапустить')) (window.MyFujiApp as unknown as { restartUpdate(): void }).restartUpdate()
+  }
 } else if ('serviceWorker' in navigator && location.protocol === 'https:' && !location.hostname.endsWith('claude.ai') && !location.hostname.includes('claudeusercontent')) {
   navigator.serviceWorker.register('./sw.js').catch(() => {})
 }

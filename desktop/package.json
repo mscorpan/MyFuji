@@ -1,0 +1,28 @@
+{
+  "name": "myfuji",
+  "productName": "MyFuji",
+  "version": "1.0.0",
+  "description": "MyFuji — presets, LUT and tethered shooting for Fujifilm X-H2",
+  "author": "Marcel Scorpan",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "dist": "electron-builder --win nsis --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "md.scorpan.myfuji",
+    "productName": "MyFuji",
+    "files": ["main.js", "preload.js", "www/**"],
+    "directories": { "output": "dist", "buildResources": "build" },
+    "win": { "target": "nsis", "icon": "build/icon.png", "artifactName": "MyFuji-Setup.exe" },
+    "nsis": { "oneClick": true, "perMachine": false, "createDesktopShortcut": true, "shortcutName": "MyFuji" },
+    "publish": [{ "provider": "generic", "url": "https://github.com/mscorpan/MyFuji/releases/latest/download" }]
+  }
+}

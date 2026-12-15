@@ -8,6 +8,7 @@
 
 import { USBTransport, type LogFn } from './transport.ts'
 import { PTPOp, PTPResp, FujiOp, FujiProp, FujiPropNames, respName } from './constants.ts'
+import { WifiDevice, jpegFromPacket, type NetApi } from '../net.ts'
 import { packU16, packU32, packPTPString, concat, PTPReader, parsePTPStringRaw } from '../util/binary.ts'
 
 // ==========================================================================
@@ -178,6 +179,40 @@ export class FujiCamera {
     return { ok: true }
   }
 
+  /** Wi-Fi tethering: sockets for the event and live view pipes */
+  private wifiPipes: { net: NetApi; evt: string; jpg: string } | null = null
+  get isWifi(): boolean { return this.transport.wifi }
+
+  /** Connect over Wi-Fi (camera in wireless tether mode). */
+  async connectWifi(net: NetApi, host: string): Promise<{ ok: true } | { ok: false, error: string }> {
+    const dev = new WifiDevice(net, host, this.log)
+    try { await dev.connect() } catch (e) { return { ok: false, error: String((e as Error).message ?? e) } }
+    this.transport.attachWifi(dev)
+    if (!await this.openSession()) { await this.transport.disconnect(); return { ok: false, error: 'OpenSession' } }
+    try {
+      const info = await this.getDeviceInfo()
+      this.modelName = info.model; this.supportedProperties = new Set(info.properties); this.supportedOps = new Set(info.operations)
+    } catch { this.modelName = dev.productName }
+    if (!this.modelName) this.modelName = dev.productName
+    this.supportedOps.add(0x101C); this.supportedOps.add(0x100E)
+    // Fujifilm Wi-Fi init sequence (libgphoto2): InitSequence=5, echo AppVersion, then open capture
+    await this.writePropU16(0xDF01, 5).catch(() => false)
+    const av = await this.readProp(0xDF24)
+    if (av) await this.writePropRaw(0xDF24, av.bytes).catch(() => false)
+    const oc = await this.transport.sendCommand(0x101C, [0, 0])
+    if (oc.code === PTPResp.OK) this.liveTid = this.transport.lastTransactionId
+    else this.log('InitiateOpenCapture: ' + respName(oc.code))
+    let evt = '', jpg = ''
+    for (let i = 0; i < 5 && (!evt || !jpg); i++) {
+      try { evt ||= await net.open(host, 55741, 'frames', 3000) } catch { /* retry */ }
+      try { jpg ||= await net.open(host, 55742, 'frames', 3000) } catch { /* retry */ }
+      if (!evt || !jpg) await this.sleep(200)
+    }
+    if (evt && jpg) this.wifiPipes = { net, evt, jpg }
+    else this.log('Wi-Fi: live view pipes not available')
+    return { ok: true }
+  }
+
   /** Best-effort session close for page unload — fire and forget, no await. */
   emergencyClose(): void {
     if (this.sessionOpen) {
@@ -188,7 +223,8 @@ export class FujiCamera {
   /** Disconnect (close session + release USB). Cancels all pending queue items. */
   async disconnect(): Promise<void> {
     this.clearQueue()
-    if (this.liveTid && this.sessionOpen) await this.stopLiveNow()
+    if (this.wifiPipes) { const w = this.wifiPipes; this.wifiPipes = null; await w.net.close(w.evt).catch(() => {}); await w.net.close(w.jpg).catch(() => {}) }
+    if (this.liveTid && this.sessionOpen && !this.transport.wifi) await this.stopLiveNow()
     this.liveTid = 0; this.fpRange = null
     if (this.sessionOpen) {
       await this.closeSession()
@@ -409,12 +445,13 @@ export class FujiCamera {
 
   private liveTid = 0
   private fpRange: { min: number[]; max: number[] } | null = null
-  get inLive(): boolean { return this.liveTid !== 0 }
+  get inLive(): boolean { return this.liveTid !== 0 || !!this.wifiPipes }
   get canTether(): boolean { return this.supportedOps.has(0x101C) || this.supportedOps.has(0x100E) }
 
   private sleep(ms: number) { return new Promise(r => setTimeout(r, ms)) }
 
   private async startLiveNow(): Promise<string | null> {
+    if (this.transport.wifi) return this.wifiPipes ? null : 'нет канала живого вида по Wi-Fi'
     if (this.liveTid) return null
     if (this.supportedProperties.has(0xD207)) await this.writePropU16(0xD207, 2).catch(() => false)
     let code = 0
@@ -426,6 +463,7 @@ export class FujiCamera {
     return respName(code)
   }
   private async stopLiveNow(): Promise<void> {
+    if (this.transport.wifi) return   // over Wi-Fi the open capture also carries the event pipes
     if (!this.liveTid) return
     const tid = this.liveTid; this.liveTid = 0
     try { await this.transport.sendCommand(0x1018, [tid]) } catch { /* ignore */ }
@@ -437,6 +475,10 @@ export class FujiCamera {
 
   /** One live view JPEG, or null if the camera has no new frame yet. */
   liveFrame(): Promise<Uint8Array | null> {
+    if (this.wifiPipes) {
+      const w = this.wifiPipes
+      return w.net.latest(w.jpg).then(p => p ? jpegFromPacket(p) : null)
+    }
     return this.enqueue('render', async () => {
       if (!this.liveTid) return null
       const H = 0x80000001

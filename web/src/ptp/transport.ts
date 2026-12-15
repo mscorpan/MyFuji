@@ -86,8 +86,17 @@ export class USBTransport {
     }
   }
 
+  /** Use an already connected Wi-Fi command pipe instead of a USB device. */
+  attachWifi(dev: { productName: string }): void {
+    this.device = dev as unknown as USBDevice
+    this.epIn = 1; this.epOut = 2; this._transactionId = 0
+    this.wifi = true
+  }
+  wifi = false
+
   async disconnect(): Promise<void> {
     if (!this.device) return
+    if (this.wifi) { try { await this.device.close() } catch { /* ignore */ } this.device = null; this.wifi = false; this.log('Disconnected'); return }
     try {
       await this.device.releaseInterface(0)
       await this.device.close()
@@ -104,6 +113,7 @@ export class USBTransport {
    */
   async resetConnection(): Promise<void> {
     if (!this.device) return
+    if (this.wifi) { this._transactionId = 0; return }
     try {
       await this.device.releaseInterface(0)
       await this.device.close()

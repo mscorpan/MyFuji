@@ -9,6 +9,7 @@ interface NativeApp {
   saveFile(name: string, mime: string, base64: string): void
   checkUpdates(): void
   version(): string
+  platform?: string
 }
 declare global {
   interface Window {
@@ -100,7 +101,8 @@ if (window.MyFujiUSB && !('usb' in navigator)) {
   Object.defineProperty(navigator, 'usb', { value: usb, configurable: true })
 }
 
-export const isAndroidApp = !!window.MyFujiApp
+export const isDesktopApp = window.MyFujiApp?.platform === 'desktop'
+export const isAndroidApp = !!window.MyFujiApp && !isDesktopApp
 
 /** Save a generated file: native in the Android app, a download link elsewhere. */
 export function saveText(name: string, text: string, mime = 'application/json'): boolean {

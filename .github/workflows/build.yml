@@ -91,3 +91,42 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v4
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Build web app
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Windows installer
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          mkdir -p www && cp -r ../web/dist/* www/
+          npm version 1.0.${{ github.run_number }} --no-git-tag-version --allow-same-version
+          npm ci
+          npx electron-builder --win nsis --publish never
+
+      - name: Attach to the release (used by desktop auto-update)
+        if: ${{ env.HAS_KEY == 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          files: |
+            desktop/dist/MyFuji-Setup.exe
+            desktop/dist/MyFuji-Setup.exe.blockmap
+            desktop/dist/latest.yml
+    env:
+      HAS_KEY: ${{ secrets.MYFUJI_KS_PASS != '' }}

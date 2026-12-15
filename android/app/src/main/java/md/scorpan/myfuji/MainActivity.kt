@@ -19,6 +19,7 @@ class MainActivity : AppCompatActivity() {
 
     lateinit var web: WebView
     private lateinit var usb: UsbBridge
+    private lateinit var net: NetBridge
     private lateinit var updater: Updater
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
@@ -87,7 +88,9 @@ class MainActivity : AppCompatActivity() {
 
         usb = UsbBridge(this)
         updater = Updater(this)
+        net = NetBridge(this)
         web.addJavascriptInterface(usb, "MyFujiUSB")
+        web.addJavascriptInterface(net, "MyFujiNetNative")
         web.addJavascriptInterface(AppBridge(this, updater), "MyFujiApp")
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -109,6 +112,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         usb.release()
+        net.release()
         super.onDestroy()
     }
 
