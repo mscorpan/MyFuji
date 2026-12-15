@@ -11,6 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
+
 :root{color-scheme:dark;--bg:#0f0f11;--p1:#17171a;--p2:#202024;--p3:#2a2a2f;--line:#2e2e34;--ink:#ececef;--mute:#8d8d96;--hi:#ffffff;--rec:#e5483b}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -113,6 +114,7 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
   <div class="tabs" role="tablist">
     <button data-tab="presets" class="on">Пресеты</button>
     <button data-tab="edit">Настройки</button>
+    <button data-tab="lut">LUT</button>
     <button data-tab="camera">Камера</button>
   </div>
 
@@ -126,6 +128,8 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
 .card .n{font-weight:600;font-size:13px;display:flex;justify-content:space-between;gap:6px}
 .card .n i{font-style:normal;color:var(--mute);font-weight:500}
 .card .d{font-size:12px;color:var(--mute);margin-top:-4px}
+.lutf{display:flex;gap:8px;margin-top:14px}.lutf select{flex:1 1 55%;min-width:0}.lutf input{flex:1 1 45%;min-width:0}
+.card .d{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .row>button{flex:1 1 auto;min-height:36px;font-size:13px}
 </style>
@@ -142,13 +146,12 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
     </div>
     <div class="row">
       <button id="btnRecipe">Готовый рецепт</button>
-      <button id="btnLut">Загрузить LUT</button>
+      <button id="btnLut">Библиотека LUT</button>
     </div>
     <div class="row">
       <button id="btnExport">Сохранить в файл</button>
       <button id="btnImport">Открыть файл</button>
     </div>
-    <input type="file" id="lutIn" accept=".cube,.CUBE" class="hid">
     <p class="mute" style="font-size:12px;margin:12px 0 0">Пресеты здесь — библиотека приложения. В камеру попадает только то, что записано кнопкой «Записать в камеру». Номер слота (C1–C7) меняется во вкладке «Настройки». «Дублировать» создаёт копию в библиотеке, камеру не трогает.</p>
   </div>
 
@@ -226,6 +229,29 @@ td.s{font-weight:700;width:2.6em}
 td button{min-height:30px;padding:0 8px;font-size:12px}
 .empty{color:var(--mute);margin:0}
 </style>
+  <div class="pane hid" id="pane-lut">
+    <div class="row" style="margin-top:0">
+      <button id="lutAddDir">Добавить папку</button>
+      <button id="lutAddFiles">Добавить файлы / ZIP</button>
+    </div>
+    <input type="file" id="lutDirIn" webkitdirectory multiple class="hid">
+    <input type="file" id="lutFilesIn" multiple accept=".cube,.CUBE,.zip,.ZIP" class="hid">
+    <div class="lutf">
+      <select id="lutCat"></select>
+      <input id="lutQ" type="search" placeholder="Поиск">
+    </div>
+    <p class="mute" id="lutCount" style="font-size:12px;margin:8px 0"></p>
+    <div class="grid2" id="lutList"></div>
+    <div class="row" id="lutActs">
+      <button id="lutMake" class="rec" disabled>Сделать пресет из LUT</button>
+    </div>
+    <div class="row">
+      <button id="lutDel" disabled>Удалить LUT</button>
+      <button id="lutDelCat">Удалить категорию</button>
+    </div>
+    <p class="mute" style="font-size:12px;margin:12px 0 0">Справа на фото — точный вид LUT. Камера не принимает LUT для фото, поэтому «Сделать пресет» подбирает ближайший рецепт Fujifilm и показывает сходство. Категории — папки, из которых добавлены файлы. На планшете удобнее добавить всю библиотеку одним ZIP-архивом.</p>
+  </div>
+
   <div class="pane hid" id="pane-camera">
     <div class="seg" role="tablist"><button data-sub="slots" class="on">Слоты</button><button data-sub="menu">Меню</button></div>
     <div id="sub-slots">

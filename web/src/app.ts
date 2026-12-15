@@ -10,7 +10,8 @@ import { patchProfile, type ConversionParams } from './profile/d185.ts'
 import { encodePresetUrl } from './preset-url.ts'
 import { simulate } from './sim.ts'
 import { parseTextPreset } from './parse-text-preset.ts'
-import { parseCube, fitRecipe } from './lut.ts'
+import { applyLut, fitRecipe, type Lut } from './lut.ts'
+import { listLuts, getLut, deleteLuts, importFiles, type LutMeta } from './lutlib.ts'
 import { MENU, type MItem } from './menu.ts'
 import { drawReference } from './refimg.ts'
 import { initPhotos, getRef, setOwn, makeGlobal, removeOwn, copyOwn } from './photos.ts'
@@ -173,7 +174,10 @@ document.querySelector('.tabs')!.addEventListener('click', e => {
 })
 function showTab(t: string) {
   document.querySelectorAll<HTMLElement>('.tabs [data-tab]').forEach(x => x.classList.toggle('on', x.dataset.tab === t))
-  for (const n of ['presets', 'edit', 'camera']) $('pane-' + n).classList.toggle('hid', n !== t)
+  for (const n of ['presets', 'edit', 'lut', 'camera']) $('pane-' + n).classList.toggle('hid', n !== t)
+  const wasLut = !!lutShown
+  if (t === 'lut') { void lutRefresh(); if (lutSelId) void getLut(lutSelId).then(l => { lutShown = l; renderPreview() }) }
+  else { lutShown = null; if (wasLut) renderPreview() }
 }
 
 type NumKey = keyof PresetUIValues
@@ -336,6 +340,9 @@ let camBefore: ImageBitmap | null = null  // точный режим: кадр �
 let camAfter: ImageBitmap | null = null   // точный режим: кадр с пресетом
 let exactMode = false
 let afterData: ImageData | null = null
+let lutMetas: LutMeta[] = []
+let lutSelId: string | null = null
+let lutShown: Lut | null = null           // LUT, показанный на большом фото (вкладка LUT)
 let pvTimer = 0
 
 function fitData(img: CanvasImageSource, w: number, h: number, maxW = 1200): ImageData {
@@ -377,7 +384,8 @@ function schedulePreview() {
 
 function renderPreview() {
   if (exactMode || !srcData) return
-  afterData = simulate(srcData, cur().values)
+  afterData = lutShown ? applyLut(srcData, lutShown) : simulate(srcData, cur().values)
+  $('pvTagR').textContent = lutShown ? 'LUT' : 'После (прибл.)'
   if (pv.width !== srcData.width || pv.height !== srcData.height) { pv.width = srcData.width; pv.height = srcData.height }
   composite()
 }
@@ -676,29 +684,111 @@ $('btnRecipe').onclick = async () => {
   info('Рецепт добавлен', `<p>Распознано строк: ${res.recognized.length}${res.unrecognized.length ? `, не распознано: ${res.unrecognized.length}` : ''}.</p>${res.unrecognized.length ? `<ul>${res.unrecognized.slice(0, 8).map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}<p>Пресет «${esc(p.name)}» назначен на C${p.slot}. Записать: вкладка «Настройки» → «Записать в камеру».</p>`)
 }
 
-$('btnLut').onclick = () => $<HTMLInputElement>('lutIn').click()
-$<HTMLInputElement>('lutIn').onchange = async e => {
-  const f = (e.target as HTMLInputElement).files?.[0]
-  ;(e.target as HTMLInputElement).value = ''
-  if (!f) return
-  let lut
-  try { lut = parseCube(await f.text()) } catch (err) { return info('LUT не прочитан', `<p>${esc(String((err as Error).message ?? err))}</p>`) }
+// ---------- библиотека LUT ----------
+$('btnLut').onclick = () => showTab('lut')
+if (isAndroidApp) $('lutAddDir').classList.add('hid')
+
+const lutThumbs = new Map<string, ImageData>()
+let lutThumbSrc: ImageData | null = null
+
+async function lutRefresh() {
+  try { lutMetas = await listLuts() } catch { lutMetas = [] }
+  const cats = [...new Set(lutMetas.map(m => m.cat))]
+  const sel = $<HTMLSelectElement>('lutCat'), prev = sel.value
+  sel.innerHTML = `<option value="">Все категории (${lutMetas.length})</option>` + cats.map(c => `<option value="${esc(c)}">${esc(c)} (${lutMetas.filter(m => m.cat === c).length})</option>`).join('')
+  if (cats.includes(prev)) sel.value = prev
+  lutRender()
+}
+function lutFiltered(): LutMeta[] {
+  const c = $<HTMLSelectElement>('lutCat').value, q = $<HTMLInputElement>('lutQ').value.trim().toLowerCase()
+  return lutMetas.filter(m => (!c || m.cat === c) && (!q || m.name.toLowerCase().includes(q) || m.cat.toLowerCase().includes(q)))
+}
+const LUT_PAGE = 60
+let lutLimit = LUT_PAGE
+function lutRender() {
+  const list = lutFiltered()
+  $('lutCount').textContent = !lutMetas.length ? 'Библиотека пуста. Добавьте папку с LUT (.cube) или ZIP-архив.' : `Показано ${Math.min(list.length, lutLimit)} из ${list.length}`
+  const shown = list.slice(0, lutLimit)
+  $('lutList').innerHTML = shown.map(m => `<button class="card${m.id === lutSelId ? ' on' : ''}" data-lut="${m.id}"><canvas width="160" height="107" data-lt="${m.id}"></canvas><span class="n">${esc(m.name)}</span><span class="d">${esc(m.cat)}</span></button>`).join('')
+    + (list.length > lutLimit ? '<button id="lutMore" style="grid-column:1/-1">Показать ещё</button>' : '')
+  $<HTMLButtonElement>('lutMake').disabled = !lutSelId
+  $<HTMLButtonElement>('lutDel').disabled = !lutSelId
+  $<HTMLButtonElement>('lutDelCat').disabled = !$<HTMLSelectElement>('lutCat').value
+  lutObserve()
+}
+const lutIO = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { lutIO.unobserve(e.target); void lutThumb(e.target as HTMLCanvasElement) } }, { rootMargin: '200px' })
+function lutObserve() { document.querySelectorAll<HTMLCanvasElement>('canvas[data-lt]').forEach(c => lutIO.observe(c)) }
+async function lutThumb(cv: HTMLCanvasElement) {
+  const id = cv.dataset.lt!
+  let d = lutThumbs.get(id)
+  if (!d) {
+    if (!lutThumbSrc) {
+      const src = srcData ?? (refData ??= drawReference())
+      const c = document.createElement('canvas'); c.width = src.width; c.height = src.height; c.getContext('2d')!.putImageData(src, 0, 0)
+      lutThumbSrc = fitData(c, c.width, c.height, 200)
+    }
+    const lut = await getLut(id); if (!lut) return
+    d = applyLut(lutThumbSrc, lut); lutThumbs.set(id, d)
+  }
+  cv.width = d.width; cv.height = d.height; cv.getContext('2d')!.putImageData(d, 0, 0)
+}
+$('lutList').addEventListener('click', async e => {
+  if ((e.target as HTMLElement).id === 'lutMore') { lutLimit += LUT_PAGE; lutRender(); return }
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-lut]'); if (!b) return
+  lutSelId = b.dataset.lut!
+  document.querySelectorAll('#lutList .card').forEach(x => x.classList.toggle('on', x === b))
+  $<HTMLButtonElement>('lutMake').disabled = false; $<HTMLButtonElement>('lutDel').disabled = false
+  lutShown = await getLut(lutSelId)
+  exactMode = false
+  renderPreview()
+})
+$('lutCat').addEventListener('change', () => { lutLimit = LUT_PAGE; lutRender() })
+$('lutQ').addEventListener('input', () => { lutLimit = LUT_PAGE; lutRender() })
+$('lutAddDir').onclick = () => $<HTMLInputElement>('lutDirIn').click()
+$('lutAddFiles').onclick = () => $<HTMLInputElement>('lutFilesIn').click()
+async function lutImport(input: HTMLInputElement) {
+  const files = [...(input.files ?? [])]; input.value = ''
+  if (!files.length) return
+  setBusy(true, 'Добавление LUT…')
+  try {
+    const r = await importFiles(files, (d, t) => { $('lutCount').textContent = `Добавление LUT: ${d} из ${t}…` })
+    await lutRefresh()
+    info('LUT добавлены', `<p>Добавлено: <b>${r.added}</b>${r.failed.length ? `, не прочитано: ${r.failed.length}` : ''}. Уже бывшие в библиотеке пропущены.</p>${r.failed.length ? `<ul>${r.failed.slice(0, 8).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${!r.added && !r.failed.length ? '<p class="mute">Файлов .cube не найдено.</p>' : ''}`)
+  } catch (err) { info('Ошибка', `<p>${esc(String(err))}</p>`) }
+  finally { setBusy(false) }
+}
+$<HTMLInputElement>('lutDirIn').onchange = e => void lutImport(e.target as HTMLInputElement)
+$<HTMLInputElement>('lutFilesIn').onchange = e => void lutImport(e.target as HTMLInputElement)
+$('lutDel').onclick = async () => {
+  const m = lutMetas.find(x => x.id === lutSelId); if (!m) return
+  if (!await ask('Удалить LUT?', `<p>«${esc(m.name)}» будет удалён из библиотеки MyFuji. Файл на компьютере не затрагивается.</p>`, 'Удалить')) return
+  await deleteLuts([m.id]); lutSelId = null; lutShown = null; renderPreview(); await lutRefresh()
+}
+$('lutDelCat').onclick = async () => {
+  const c = $<HTMLSelectElement>('lutCat').value; if (!c) return
+  const ids = lutMetas.filter(m => m.cat === c).map(m => m.id)
+  if (!await ask('Удалить категорию?', `<p>«${esc(c)}» — ${ids.length} LUT будут удалены из библиотеки MyFuji.</p>`, 'Удалить')) return
+  await deleteLuts(ids); if (lutSelId && ids.includes(lutSelId)) { lutSelId = null; lutShown = null; renderPreview() }
+  $<HTMLSelectElement>('lutCat').value = ''; await lutRefresh()
+}
+$('lutMake').onclick = async () => {
+  const m = lutMetas.find(x => x.id === lutSelId); const lut = lutSelId ? await getLut(lutSelId) : null
+  if (!m || !lut) return
   refData ??= drawReference()
   const c = document.createElement('canvas'); c.width = refData.width; c.height = refData.height; c.getContext('2d')!.putImageData(refData, 0, 0)
   const small = fitData(c, c.width, c.height, 150)
-  $('pvNote').textContent = 'Подбор рецепта под LUT…'
-  await new Promise(r => setTimeout(r, 30))
+  setBusy(true, 'Подбор рецепта под LUT…'); await new Promise(r => setTimeout(r, 30))
   const fit = fitRecipe(small, lut)
-  note()
-  const base = cleanName((lut.title || f.name.replace(/\.cube$/i, '')).toUpperCase()) || 'LUT'
-  const r = await modal('Рецепт из LUT', `<p>Камера Fujifilm не принимает LUT-файлы для фото: слоты C хранят только параметры рецепта. MyFuji подобрал ближайший рецепт к «${esc(f.name)}».</p>
+  setBusy(false)
+  const r = await modal('Пресет из LUT', `<p>MyFuji подобрал ближайший рецепт Fujifilm к «${esc(m.name)}».</p>
     <p>Сходство (приблизительно): <b>${fit.score}%</b> · ${esc(summary(fit.values))}</p>
-    <div class="fl">Название<input id="lutName" maxlength="25" value="${esc(base)}"></div>
+    <div class="fl">Название<input id="lutName" maxlength="25" value="${esc(cleanName(m.name.toUpperCase()) || 'LUT')}"></div>
     <div class="fl">Слот${slotSel('lutSlot')}</div>`,
     [{ label: 'Отмена', value: '' }, { label: 'Добавить пресет', primary: true, value: 'ok' }])
   if (r !== 'ok') return
-  const p: Preset = { id: uid(), name: cleanName(($<HTMLInputElement>('lutName')).value) || 'LUT', slot: Number(($<HTMLSelectElement>('lutSlot')).value), note: `Из LUT ${f.name}, сходство ~${fit.score}%`, values: fit.values }
-  lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor(); void loadPreviewSource(); showTab('edit')
+  const p: Preset = { id: uid(), name: cleanName(($<HTMLInputElement>('lutName')).value) || 'LUT', slot: Number(($<HTMLSelectElement>('lutSlot')).value), note: `Из LUT ${m.cat} / ${m.name}, сходство ~${fit.score}%`, values: fit.values }
+  lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor()
+  info('Пресет добавлен', `<p>«${esc(p.name)}» добавлен в библиотеку на C${p.slot}. Сравните его с LUT: вкладка «Пресеты». Записать в камеру — красной кнопкой там же.</p>`)
 }
 
 // ---------- меню камеры ----------

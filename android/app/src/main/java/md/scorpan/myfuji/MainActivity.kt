@@ -25,8 +25,12 @@ class MainActivity : AppCompatActivity() {
     private val pickFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val cb = fileCallback ?: return@registerForActivityResult
         fileCallback = null
-        val uri = r.data?.data
-        cb.onReceiveValue(if (r.resultCode == RESULT_OK && uri != null) arrayOf(uri) else null)
+        val d = r.data
+        val uris = mutableListOf<Uri>()
+        val clip = d?.clipData
+        if (clip != null) for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
+        else d?.data?.let { uris.add(it) }
+        cb.onReceiveValue(if (r.resultCode == RESULT_OK && uris.isNotEmpty()) uris.toTypedArray() else null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -75,6 +79,7 @@ class MainActivity : AppCompatActivity() {
                         type = if (mimes.size == 1) mimes[0] else "*/*"
                         if (mimes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, mimes.toTypedArray())
                     } else type = "*/*"
+                    if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 }
                 return try { pickFile.launch(intent); true } catch (e: Exception) { fileCallback = null; false }
             }
