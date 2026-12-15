@@ -48,7 +48,7 @@ const DEFAULTS: Preset[] = [
 
 let lib: Preset[] = load<Preset[]>(K_LIB, [])
 if (!Array.isArray(lib) || lib.length === 0) lib = structuredClone(DEFAULTS)
-lib.forEach(p => { p.values = { ...PRESET_DEFAULTS, ...p.values } })
+lib.forEach(p => { p.values = { ...PRESET_DEFAULTS, ...p.values }; if (/^0x[0-9a-f]*$/i.test(p.name.trim())) p.name = 'C' + p.slot })
 let selId: string = load<string>(K_SEL, lib[0].id)
 if (!lib.some(p => p.id === selId)) selId = lib[0].id
 const saveLib = () => { save(K_LIB, lib); save(K_SEL, selId) }
@@ -522,7 +522,7 @@ function renderSlots() {
     return
   }
   $('slots').innerHTML = `<div class="scroll"><table><thead><tr><th>Слот</th><th>Название</th><th>Содержимое</th><th></th></tr></thead><tbody>${
-    slotData.map(s => `<tr><td class="s">C${s.slot}</td><td>${esc(s.name)}</td><td>${esc(summary(translatePresetToUI(s.settings)))}</td><td><button data-imp="${s.slot}">В библиотеку</button></td></tr>`).join('')
+    slotData.map(s => `<tr><td class="s">C${s.slot}</td><td>${esc(s.name || '—')}</td><td>${esc(summary(translatePresetToUI(s.settings)))}</td><td><button data-imp="${s.slot}">В библиотеку</button></td></tr>`).join('')
   }</tbody></table></div>`
 }
 $('slots').addEventListener('click', e => {
@@ -627,7 +627,7 @@ $('btnWrite').onclick = async () => {
   let res: { ok: boolean; warnings: string[] }
   try { res = await cam.writePreset(slot, p.name.trim(), props) } catch (err) { res = { ok: false, warnings: [String(err)] } }
   setBusy(false); await readSlots()
-  if (res.ok) info(`Записано в C${slot}`, `<p>«${esc(p.name)}» записан и проверен.</p>${res.warnings.length ? `<p class="mute">Камера отклонила некоторые параметры (для части это нормально):</p><ul>${res.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}<p>В камере: диск на C${slot}, затем Q — проверить.</p>`)
+  if (res.ok) info(`Записано в C${slot}`, `<p>«${esc(p.name)}» записан и проверен.</p>${res.warnings.length ? `<p class="mute">Камера не приняла эти параметры (остальные записаны):</p><ul>${res.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}${res.warnings.some(w => w.includes('DynamicRange')) ? '<p class="mute">DR200/DR400 камера принимает только если ISO в слоте позволяет (DR200 от ISO 250, DR400 от ISO 500) и выключен D-Range Priority. Поставьте DR в самой камере или выберите DR100/AUTO.</p>' : ''}<p>В камере: диск на C${slot}, затем Q — проверить.</p>`)
   else info('Запись не удалась', `<ul>${res.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul><p>Прежние слоты сохранены в «Резервные копии».</p>`)
 }
 

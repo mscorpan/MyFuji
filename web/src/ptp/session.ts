@@ -341,7 +341,8 @@ export class FujiCamera {
       }
       await new Promise(r => setTimeout(r, 100))
 
-      // 2. Write name — fatal if fails
+      // 2. Write name — fatal if fails (hex dumps from old versions become "C<slot>")
+      if (!name.trim() || /^0x[0-9a-f]*$/i.test(name.trim())) name = `C${slot}`
       if (!await this.writePropString(0xD18D, name)) {
         return { ok: false, warnings: ['Failed to write preset name'] }
       }
@@ -350,7 +351,12 @@ export class FujiCamera {
       // Conditional properties (D193/D194, D19C, D19F) are already excluded
       // by translateUIToPresetProps() when they shouldn't be written.
       const written = new Set<number>()
+      const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i])
+      const unchanged = new Set<number>()
       for (const s of settings) {
+        // values already in the slot are not rewritten, so the camera does not reject settings nobody changed
+        const cur = await this.readProp(s.id)
+        if (cur && same(cur.bytes, s.bytes)) { unchanged.add(s.id); continue }
         const ok = await this.writePropRaw(s.id, s.bytes)
         if (ok) {
           written.add(s.id)
@@ -384,7 +390,7 @@ export class FujiCamera {
         }
       }
 
-      this.log(`Slot ${slot}: wrote ${written.size}/${settings.length} properties`)
+      this.log(`Slot ${slot}: wrote ${written.size}, unchanged ${unchanged.size}, of ${settings.length} properties`)
       return { ok: true, warnings }
     })
   }
@@ -450,7 +456,10 @@ export class FujiCamera {
         await new Promise(r => setTimeout(r, 100))
 
         const nameProp = await this.readProp(0xD18D)
-        const name = nameProp && typeof nameProp.value === 'string' ? nameProp.value : `(slot ${slot})`
+        // the name is always a PTP string; an unnamed slot reads as 01 00 00 (empty string)
+        let name = ''
+        if (nameProp) { try { name = nameProp.bytes.length >= 1 && nameProp.bytes[0] > 0 ? parsePTPStringRaw(nameProp.bytes) : '' } catch { name = '' } }
+        name = name.replace(/\0+$/, '').trim()
 
         const settings: RawProp[] = []
         for (let pid = 0xD18E; pid <= 0xD1A5; pid++) {
