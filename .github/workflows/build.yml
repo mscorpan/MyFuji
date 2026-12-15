@@ -1,0 +1,85 @@
+name: Build MyFuji
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web app
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Copy web app into Android assets
+        run: |
+          mkdir -p android/app/src/main/assets/www
+          cp -r web/dist/* android/app/src/main/assets/www/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build APK
+        working-directory: android
+        env:
+          MYFUJI_KS_PASS: ${{ secrets.MYFUJI_KS_PASS }}
+          MYFUJI_KS_FILE: ${{ runner.temp }}/myfuji.jks
+        run: |
+          if [ -z "$MYFUJI_KS_PASS" ]; then echo "::error::Add repository secrets MYFUJI_KEYSTORE and MYFUJI_KS_PASS (Settings > Secrets and variables > Actions)"; exit 1; fi
+          echo "${{ secrets.MYFUJI_KEYSTORE }}" | base64 -d > "$MYFUJI_KS_FILE"
+          gradle --no-daemon assembleRelease -PversionCode=${{ github.run_number }} -PversionName=1.0.${{ github.run_number }}
+
+      - name: Collect APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk MyFuji.apk
+
+      - name: Publish release (used by in-app auto-update)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: "1.0.${{ github.run_number }}"
+          body: ${{ github.event.head_commit.message }}
+          files: MyFuji.apk
+          make_latest: true
+
+      - name: Upload web app for GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  pages:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

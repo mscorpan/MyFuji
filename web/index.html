@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyFuji</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#17171a">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<meta name="claude:search" content="MyFuji — тёмный редактор пресетов для камеры Fujifilm X-H2 в стиле фоторедактора: большое фото в центре со шторкой до/после, справа гистограмма и вкладки Пресеты (сетка миниатюр), Настройки (раскрывающиеся группы ползунков) и Камера (слоты C1–C7, резервные копии). Пресеты записываются в камеру по USB из Chrome. На планшете вкладки внизу экрана.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0f0f11;--p1:#17171a;--p2:#202024;--p3:#2a2a2f;--line:#2e2e34;--ink:#ececef;--mute:#8d8d96;--hi:#ffffff;--rec:#e5483b}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+button,select,input,textarea{font:inherit;color:inherit}
+button{min-height:40px;padding:0 14px;border:1px solid var(--line);background:var(--p2);border-radius:8px;cursor:pointer}
+button:hover{background:var(--p3)}
+button.p{background:var(--hi);border-color:var(--hi);color:#111;font-weight:600}
+button.rec{background:var(--rec);border-color:var(--rec);color:#fff;font-weight:600}
+button:disabled{opacity:.4;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--hi);outline-offset:2px}
+select,input,textarea{min-height:40px;padding:6px 10px;border:1px solid var(--line);background:var(--p2);border-radius:8px;font-size:16px;width:100%}
+textarea{resize:vertical}
+.mute{color:var(--mute)}
+.hid{display:none!important}
+input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;border:0;padding:0;min-height:32px}
+input[type=range]::-webkit-slider-runnable-track{height:3px;background:var(--p3);border-radius:2px}
+input[type=range]::-moz-range-track{height:3px;background:var(--p3);border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--hi);margin-top:-6.5px;border:0}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--hi);border:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.app{display:grid;grid-template-rows:52px minmax(0,1fr);height:100vh;height:100dvh}
+header{display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--p1)}
+header h1{font-size:18px;font-weight:700;margin:0;letter-spacing:-.01em}
+header .sp{flex:1}
+#camStatus{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:8px}
+#camStatus .dot{width:8px;height:8px;border-radius:50%;background:var(--p3)}
+#camStatus.on .dot{background:#4cc38a}
+#camStatus.on{color:var(--ink)}
+header button{min-height:34px}
+.work{display:grid;grid-template-columns:minmax(0,1fr) 360px;min-height:0}
+@media(max-width:899px){.work{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}}
+</style>
+<div class="app">
+<header>
+  <h1>MyFuji</h1>
+  <span class="sp"></span>
+  <span id="camStatus"><span class="dot"></span><span id="camText">Камера не подключена</span></span>
+  <button id="btnConnect" class="p">Подключить</button>
+  <button id="btnRead" disabled>Прочитать слоты</button>
+</header>
+
+<div class="work">
+<style>
+.stage{display:flex;flex-direction:column;min-height:0;padding:16px;gap:10px}
+.pv{position:relative;flex:1;min-height:200px;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:ew-resize}
+.pv canvas{max-width:100%;max-height:100%;display:block;border-radius:4px}
+.pv .tag{position:absolute;top:10px;padding:3px 9px;border-radius:6px;background:rgb(0 0 0 / .55);color:#fff;font-size:12px;pointer-events:none}
+.pv .tl{left:10px}.pv .tr{right:10px}
+.pv .bar{position:absolute;width:2px;background:#fff;box-shadow:0 0 0 1px rgb(0 0 0 / .35);pointer-events:none}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tools input[type=range]{flex:1 1 160px}
+.tools button{min-height:36px;font-size:13px}
+#pvNote{font-size:12px;margin:0}
+@media(max-width:899px){.stage{padding:10px}.pv{height:46vh;flex:none}}
+</style>
+<section class="stage">
+  <div class="pv" id="pvBox">
+    <canvas id="pv" width="1200" height="800"></canvas>
+    <span class="tag tl" id="pvTagL">До</span><span class="tag tr" id="pvTagR">После</span>
+    <div class="bar" id="pvBar"></div>
+  </div>
+  <div class="tools">
+    <input type="range" id="pvSplit" min="0" max="100" value="50" aria-label="Шторка до / после">
+    <button id="pvPhoto">Своё фото</button>
+    <button id="pvAll" class="hid">Для всех пресетов</button>
+    <button id="pvRef" class="hid">Убрать фото пресета</button>
+    <button id="pvRaf" disabled>RAF → в камере</button>
+  </div>
+  <p id="pvNote" class="mute"></p>
+  <input type="file" id="photoIn" accept="image/jpeg,image/png,image/webp" class="hid">
+  <input type="file" id="rafIn" accept=".raf,.RAF" class="hid">
+</section>
+
+<style>
+aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);border-left:1px solid var(--line)}
+.histo{padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+.histo canvas{width:100%;height:64px;display:block}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border:0;border-radius:0;background:none;min-height:44px;color:var(--mute);font-weight:500;border-bottom:2px solid transparent}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--hi)}
+.pane{flex:1;overflow:auto;padding:14px 16px 24px}
+.cur{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px}
+.cur b{font-size:15px}
+@media(max-width:899px){
+  aside{border-left:0;border-top:1px solid var(--line)}
+  .histo{display:none}
+  .tabs{order:3;border-bottom:0;border-top:1px solid var(--line);background:var(--p1)}
+  .pane{order:2}
+}
+</style>
+<aside>
+  <div class="histo"><canvas id="hist" width="320" height="64" aria-label="Гистограмма"></canvas></div>
+  <div class="cur"><b id="curName"></b><span class="mute" id="curSub"></span></div>
+  <div class="tabs" role="tablist">
+    <button data-tab="presets" class="on">Пресеты</button>
+    <button data-tab="edit">Настройки</button>
+    <button data-tab="camera">Камера</button>
+  </div>
+
+<style>
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media(max-width:899px){.grid2{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
+.card{display:flex;flex-direction:column;gap:6px;padding:0;border:0;background:none;text-align:left;min-height:0}
+.card:hover{background:none}
+.card canvas{width:100%;aspect-ratio:3/2;border-radius:6px;background:var(--p2);outline:2px solid transparent;outline-offset:2px}
+.card.on canvas{outline-color:var(--hi)}
+.card .n{font-weight:600;font-size:13px;display:flex;justify-content:space-between;gap:6px}
+.card .n i{font-style:normal;color:var(--mute);font-weight:500}
+.card .d{font-size:12px;color:var(--mute);margin-top:-4px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.row>button{flex:1 1 auto;min-height:36px;font-size:13px}
+</style>
+  <div class="pane" id="pane-presets">
+    <div class="grid2" id="presetList"></div>
+    <div class="row">
+      <button id="btnNew">Новый</button>
+      <button id="btnDup">Копия</button>
+      <button id="btnExport">Экспорт</button>
+      <button id="btnImport">Импорт</button>
+    </div>
+    <div class="row">
+      <button id="btnRecipe">Готовый рецепт</button>
+      <button id="btnLut">Загрузить LUT</button>
+    </div>
+    <input type="file" id="lutIn" accept=".cube,.CUBE" class="hid">
+    <p class="mute" style="font-size:12px;margin:12px 0 0">Библиотека хранится в этом браузере; для другого устройства — Экспорт / Импорт. Фото синхронизируются сами.</p>
+  </div>
+
+<style>
+#edPanel label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute);margin-bottom:10px}
+#edPanel label small{font-size:11px}
+details{border-top:1px solid var(--line);padding:4px 0}
+summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;min-height:44px;font-weight:600;font-size:14px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";width:8px;height:8px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg);margin-right:4px}
+details[open] summary::after{transform:rotate(-135deg)}
+.sl{display:grid;grid-template-columns:minmax(0,1fr) 3em;align-items:center;column-gap:10px;margin-bottom:6px}
+.sl span{grid-column:1/-1;font-size:13px;color:var(--ink)}
+.sl span small{color:var(--mute);font-size:11px;margin-left:6px}
+.sl output{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink);font-weight:500}
+.fl{display:flex;flex-direction:column;gap:4px;font-size:13px;margin-bottom:10px}
+.fl small{color:var(--mute);font-size:11px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:10px}
+.write{border-top:1px solid var(--line);padding-top:14px;margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.write select{width:auto;flex:0 0 84px}
+.write button{flex:1}
+#writeHint{flex-basis:100%;font-size:12px}
+.write a{font-size:12px;color:var(--mute)}
+</style>
+  <div class="pane hid" id="pane-edit">
+   <div id="edPanel">
+    <div class="two">
+      <div class="fl">Название <small>в камере; латиница, цифры</small><input id="fName" maxlength="25" autocomplete="off"></div>
+      <div class="fl">Слот<small>&nbsp;</small><select id="fSlot"></select></div>
+    </div>
+    <div class="fl">Заметка <small>не пишется в камеру</small><textarea id="fNote" rows="2"></textarea></div>
+
+    <details open><summary>Цвет и плёнка</summary>
+      <div class="fl">МОДЕЛИРОВ. ПЛЕНКИ<select id="fSim"></select></div>
+      <div class="fl">БАЛАНС БЕЛОГО<select id="fWb"></select></div>
+      <div class="fl hid" id="wrapCt">Температура, K<input id="fCt" type="number" min="2500" max="10000" step="10"></div>
+      <div class="sl"><span>Сдвиг ББ: R</span><input id="fWbR" type="range" min="-9" max="9" step="1"><output></output></div>
+      <div class="sl"><span>Сдвиг ББ: B</span><input id="fWbB" type="range" min="-9" max="9" step="1"><output></output></div>
+      <div class="fl">ДИНАМИЧ. ДИАПАЗОН <small>AUTO — значение из камеры</small><select id="fDr"></select></div>
+    </details>
+
+    <details open><summary>Тон и детали</summary>
+      <div class="sl"><span>Светлые</span><input id="fHi" type="range" min="-2" max="4" step="0.5"><output></output></div>
+      <div class="sl"><span>Тени</span><input id="fSh" type="range" min="-2" max="4" step="0.5"><output></output></div>
+      <div class="sl" id="wrapColor"><span>ЦВЕТ<small>насыщенность</small></span><input id="fColor" type="range" min="-4" max="4" step="1"><output></output></div>
+      <div class="sl hid" id="wrapWC"><span>Монохром: тёплый / холодный</span><input id="fWC" type="range" min="-9" max="9" step="1"><output></output></div>
+      <div class="sl hid" id="wrapMG"><span>Монохром: пурпур / зелёный</span><input id="fMG" type="range" min="-9" max="9" step="1"><output></output></div>
+      <div class="sl"><span>РЕЗКОСТЬ</span><input id="fSharp" type="range" min="-4" max="4" step="1"><output></output></div>
+      <div class="sl"><span>ПОНИЖ. ШУМА ВЫС. ISO</span><input id="fNr" type="range" min="-4" max="4" step="1"><output></output></div>
+      <div class="sl"><span>ЧЕТКОСТЬ<small>≠0 замедляет запись</small></span><input id="fClar" type="range" min="-5" max="5" step="1"><output></output></div>
+    </details>
+
+    <details><summary>Эффекты</summary>
+      <div class="fl">ЭФФЕКТ ЗЕРНИСТОСТИ<select id="fGrain"></select></div>
+      <div class="fl">ЭФФ. COLOR CHROME<select id="fCC"></select></div>
+      <div class="fl">ЦВЕТ ХРОМ FX СИНИЙ<select id="fCCB"></select></div>
+      <div class="fl">ЭФФЕКТ ГЛАДКОЙ КОЖИ<select id="fSkin"></select></div>
+    </details>
+
+    <div class="write">
+      <select id="wSlot" aria-label="Слот"></select>
+      <button id="btnWrite" class="rec" disabled>Записать в камеру</button>
+      <span id="writeHint" class="mute"></span>
+      <a id="fkLink" href="#" target="_blank" rel="noopener">Открыть в FilmKit</a>
+      <button id="btnDel" style="flex:0 0 auto;margin-left:auto">Удалить пресет</button>
+    </div>
+   </div>
+  </div>
+
+<style>
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:11px;color:var(--mute);font-weight:500}
+td.s{font-weight:700;width:2.6em}
+td button{min-height:30px;padding:0 8px;font-size:12px}
+.empty{color:var(--mute);margin:0}
+</style>
+  <div class="pane hid" id="pane-camera">
+    <div class="seg" role="tablist"><button data-sub="slots" class="on">Слоты</button><button data-sub="menu">Меню</button></div>
+    <div id="sub-slots">
+      <div id="slots"></div>
+      <div class="row">
+        <button id="btnBackups">Резервные копии</button>
+        <button id="btnLog">Журнал подключения</button>
+      </div>
+    </div>
+    <div id="sub-menu" class="hid">
+      <div class="mhead">
+        <select id="mSlot" aria-label="Слот"></select>
+        <button id="mWrite" class="rec" disabled>Записать</button>
+      </div>
+      <p class="mute" id="mHint" style="font-size:12px;margin:6px 0 10px"></p>
+      <p class="legend"><span class="sw ok"></span>меняется из MyFuji (в выбранном слоте C) <span class="sw cam"></span>только в камере</p>
+      <div id="menuTree"></div>
+    </div>
+  </div>
+</aside>
+</div>
+</div>
+
+<style>
+.seg{display:flex;background:var(--p2);border-radius:8px;padding:3px;margin-bottom:12px}
+.seg button{flex:1;min-height:34px;border:0;background:none;color:var(--mute)}
+.seg button.on{background:var(--p3);color:var(--ink)}
+.mhead{display:flex;gap:8px}.mhead select{flex:0 0 90px}.mhead button{flex:1;min-height:40px}
+.legend{font-size:12px;color:var(--mute);display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 10px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px}.sw.ok{background:var(--p2);border:1px solid var(--line)}.sw.cam{background:#5c4a0f;border:1px solid #c9a227}
+#menuTree details{border-top:1px solid var(--line)}
+#menuTree details details{margin-left:8px}
+#menuTree summary{min-height:40px;font-size:13px}
+.mi{padding:8px 10px;border-radius:6px;margin:4px 0;background:var(--p2)}
+.mi.cam{background:#3d3210;border-left:3px solid #c9a227}
+.mi .t{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:500}
+.mi .t i{font-style:normal;font-size:11px;color:#e0c25a;white-space:nowrap}
+.mi .e{font-size:11px;color:var(--mute)}
+.mi .o{font-size:12px;color:var(--mute);margin-top:2px}
+.mi .r{font-size:12px;margin-top:2px}
+.mi .r b{font-weight:600}
+.mi .ctl{margin-top:6px;display:grid;gap:4px}
+.mi .ctl .sl{margin:0}
+.mi .sub{margin:6px 0 0 8px}
+</style>
+<style>
+dialog{border:1px solid var(--line);border-radius:12px;padding:20px;background:var(--p1);color:var(--ink);width:min(600px,calc(100vw - 24px))}
+dialog::backdrop{background:rgb(0 0 0 / .6)}
+dialog h3{font-size:18px;margin:0 0 10px}
+dialog textarea{min-height:200px;font-size:12px;font-family:ui-monospace,Consolas,monospace}
+dialog .row{justify-content:flex-end}
+dialog .row>button{flex:0 1 auto}
+#dlgBody{max-height:60vh;overflow:auto}
+#dlgBody ul{padding-left:20px;margin:8px 0}
+</style>
+<dialog id="dlg">
+  <h3 id="dlgTitle"></h3>
+  <div id="dlgBody"></div>
+  <div class="row" id="dlgBtns"></div>
+</dialog>
+<input type="file" id="fileIn" accept=".json,application/json" class="hid">
+
+<script type="module" src="/src/app.ts"></script>
+</body>
+</html>

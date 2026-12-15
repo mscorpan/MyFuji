@@ -1,0 +1,775 @@
+// Пресеты X-H2 — библиотека пресетов, просмотр, запись в слоты C1–C7.
+// Протокол камеры (ptp/, profile/, util/, preset-url.ts) — из FilmKit (MIT, eggricesoy/filmkit).
+
+import { isAndroidApp, saveText } from './usb-bridge.ts'
+import { FujiCamera, type PresetData, type RawProp } from './ptp/session.ts'
+import { USBTransport } from './ptp/transport.ts'
+import { FilmSim, FilmSimLabels, WBMode, MONOCHROME_SIMS, GrainEffect } from './profile/enums.ts'
+import { PRESET_DEFAULTS, translatePresetToUI, translateUIToPresetProps, type PresetUIValues } from './profile/preset-translate.ts'
+import { patchProfile, type ConversionParams } from './profile/d185.ts'
+import { encodePresetUrl } from './preset-url.ts'
+import { simulate } from './sim.ts'
+import { parseTextPreset } from './parse-text-preset.ts'
+import { parseCube, fitRecipe } from './lut.ts'
+import { MENU, type MItem } from './menu.ts'
+import { drawReference } from './refimg.ts'
+import { initPhotos, getRef, setOwn, makeGlobal, removeOwn, copyOwn } from './photos.ts'
+
+// ---------- данные ----------
+
+interface Preset { id: string; name: string; slot: number; note: string; values: PresetUIValues }
+interface SlotBackup { slot: number; name: string; settings: { id: number; bytes: number[] }[] }
+interface Backup { id: string; date: string; model: string; slots: SlotBackup[] }
+
+const K_LIB = 'fujipreseturi:lib:v2'
+const K_SEL = 'fujipreseturi:sel'
+const K_BAK = 'fujipreseturi:backups:v1'
+
+function load<T>(k: string, fb: T): T { try { const s = localStorage.getItem(k); return s ? JSON.parse(s) as T : fb } catch { return fb } }
+function save(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* нет хранилища */ } }
+const uid = () => Math.random().toString(36).slice(2, 10)
+const V = (o: Partial<PresetUIValues>): PresetUIValues => ({ ...PRESET_DEFAULTS, ...o })
+
+// DR: 0 = AUTO (остаётся значение камеры), 1/2/3 = DR100/200/400
+const DEFAULTS: Preset[] = [
+  { id: 'c1', name: 'GENERAL', slot: 1, note: '16-55: f/5.6 (в помещении f/4) · 75: f/4 · ISO AUTO1 (макс. 6400, выдержка AUTO) · AF-C Широкая/Слежение',
+    values: V({ filmSimulation: FilmSim.Provia, whiteBalance: WBMode.Auto, color: 1, colorChrome: 1, colorChromeFxBlue: 1 }) },
+  { id: 'c2', name: 'PORTRET', slot: 2, note: '75: f/2 (f/1.2–1.4 — макс. размытие) · 16-55: 55 мм f/2.8 · ISO AUTO2 (макс. 12800, 1/250)',
+    values: V({ filmSimulation: FilmSim.Astia, whiteBalance: WBMode.Auto, highlightTone: -1, shadowTone: -1, sharpness: -1 }) },
+  { id: 'c3', name: 'SEARA', slot: 3, note: 'Вечер, помещение. 16-55: f/2.8 · 75: f/1.4 · ISO AUTO2 (макс. 12800, 1/250)',
+    values: V({ filmSimulation: FilmSim.ClassicNeg, whiteBalance: WBMode.AmbiencePriority, highlightTone: -1, color: -1, noiseReduction: -1, grainEffect: GrainEffect.WeakSmall, colorChrome: 1 }) },
+  { id: 'c4', name: 'COPII MISCARE', slot: 4, note: 'Дети, движение. 16-55: f/4 · 75: f/2.8 · ISO AUTO3 (макс. 12800, 1/500) · серия CL',
+    values: V({ filmSimulation: FilmSim.Provia, whiteBalance: WBMode.Auto, color: 1, colorChrome: 1, colorChromeFxBlue: 1 }) },
+  { id: 'c5', name: 'PEISAJ VIVID', slot: 5, note: 'Пейзаж. f/8 (16-55 на 16–23 мм) · ISO AUTO1 · AF-S точка · штатив: стабилизация ВЫКЛ., ЭЛ. затвор, таймер 2 с',
+    values: V({ filmSimulation: FilmSim.Velvia, dynamicRange: 2, whiteBalance: WBMode.Daylight, highlightTone: -1, color: 3, sharpness: 2, noiseReduction: -4, clarity: 2, colorChrome: 2, colorChromeFxBlue: 2 }) },
+  { id: 'c6', name: 'ALB NEGRU', slot: 6, note: 'Ч/б. 75: f/1.4 · 16-55: f/2.8 · ISO AUTO2',
+    values: V({ filmSimulation: FilmSim.Acros, whiteBalance: WBMode.Auto, shadowTone: 1, noiseReduction: -2, grainEffect: GrainEffect.WeakSmall, colorChrome: 2 }) },
+]
+
+let lib: Preset[] = load<Preset[]>(K_LIB, [])
+if (!Array.isArray(lib) || lib.length === 0) lib = structuredClone(DEFAULTS)
+lib.forEach(p => { p.values = { ...PRESET_DEFAULTS, ...p.values } })
+let selId: string = load<string>(K_SEL, lib[0].id)
+if (!lib.some(p => p.id === selId)) selId = lib[0].id
+const saveLib = () => { save(K_LIB, lib); save(K_SEL, selId) }
+
+// ---------- DOM ----------
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
+const sign = (n: number) => (n > 0 ? '+' : '') + n
+
+// ---------- подписи (как в меню камеры) ----------
+
+const SIM_ORDER = [FilmSim.Provia, FilmSim.Velvia, FilmSim.Astia, FilmSim.ClassicChrome, FilmSim.RealaAce,
+  FilmSim.ProNegHi, FilmSim.ProNegStd, FilmSim.ClassicNeg, FilmSim.NostalgicNeg, FilmSim.Eterna, FilmSim.EternaBleach,
+  FilmSim.Acros, FilmSim.AcrosYe, FilmSim.AcrosR, FilmSim.AcrosG,
+  FilmSim.Monochrome, FilmSim.MonochromeYe, FilmSim.MonochromeR, FilmSim.MonochromeG, FilmSim.Sepia]
+const SIM_RU: Record<number, string> = {
+  [FilmSim.Provia]: 'PROVIA / Стандарт', [FilmSim.Velvia]: 'Velvia / Яркий', [FilmSim.Astia]: 'ASTIA / Мягкий',
+  [FilmSim.ClassicChrome]: 'CLASSIC CHROME', [FilmSim.RealaAce]: 'REALA ACE', [FilmSim.ProNegHi]: 'PRO Neg. Hi',
+  [FilmSim.ProNegStd]: 'PRO Neg. Std', [FilmSim.ClassicNeg]: 'CLASSIC Neg.', [FilmSim.NostalgicNeg]: 'NOSTALGIC Neg.',
+  [FilmSim.Eterna]: 'ETERNA / Кино', [FilmSim.EternaBleach]: 'ETERNA Bleach Bypass',
+  [FilmSim.Acros]: 'ACROS', [FilmSim.AcrosYe]: 'ACROS + Ye фильтр', [FilmSim.AcrosR]: 'ACROS + R фильтр', [FilmSim.AcrosG]: 'ACROS + G фильтр',
+  [FilmSim.Monochrome]: 'Монохром', [FilmSim.MonochromeYe]: 'Монохром + Ye', [FilmSim.MonochromeR]: 'Монохром + R',
+  [FilmSim.MonochromeG]: 'Монохром + G', [FilmSim.Sepia]: 'Сепия',
+}
+const WB_OPTS: [number, string][] = [
+  [WBMode.Auto, 'AUTO'], [WBMode.AmbiencePriority, 'AUTO — приоритет атмосферы'],
+  [WBMode.Daylight, 'Дневной свет'], [WBMode.Shade, 'Тень'],
+  [WBMode.Fluorescent1, 'Люминесц. 1'], [WBMode.Fluorescent2, 'Люминесц. 2'], [WBMode.Fluorescent3, 'Люминесц. 3'],
+  [WBMode.Incandescent, 'Лампа накаливания'], [WBMode.Underwater, 'Под водой'],
+  [WBMode.ColorTemp, 'Цветовая температура (K)'],
+]
+const DR_OPTS: [number, string][] = [[0, 'AUTO (из камеры)'], [1, 'DR100'], [2, 'DR200'], [3, 'DR400']]
+const GRAIN_OPTS: [number, string][] = [
+  [GrainEffect.Off, 'ВЫКЛ.'], [GrainEffect.WeakSmall, 'Слабый, мелкий'], [GrainEffect.StrongSmall, 'Сильный, мелкий'],
+  [GrainEffect.WeakLarge, 'Слабый, крупный'], [GrainEffect.StrongLarge, 'Сильный, крупный'],
+]
+const EFF_OPTS: [number, string][] = [[0, 'ВЫКЛ.'], [1, 'Слабый'], [2, 'Сильный']]
+
+const simName = (v: number) => SIM_RU[v] ?? (FilmSimLabels[v] ?? `0x${v.toString(16)}`)
+const simShort = (v: number) => simName(v).split(' / ')[0]
+const wbName = (v: number) => WB_OPTS.find(o => o[0] === v)?.[1].split(' —')[0] ?? `0x${v.toString(16)}`
+function summary(v: PresetUIValues) {
+  const parts = [simShort(v.filmSimulation), 'ББ ' + wbName(v.whiteBalance)]
+  if (v.dynamicRange) parts.push(DR_OPTS[v.dynamicRange][1])
+  parts.push(`Св ${sign(v.highlightTone)} Т ${sign(v.shadowTone)}`)
+  if (!MONOCHROME_SIMS.has(v.filmSimulation)) parts.push(`Цв ${sign(v.color)}`)
+  return parts.join(' · ')
+}
+
+function fillSelect(id: string, opts: [number, string][]) {
+  $<HTMLSelectElement>(id).innerHTML = opts.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')
+}
+fillSelect('fSim', SIM_ORDER.map(v => [v, simName(v)]))
+fillSelect('fWb', WB_OPTS)
+fillSelect('fDr', DR_OPTS)
+fillSelect('fGrain', GRAIN_OPTS)
+for (const id of ['fCC', 'fCCB', 'fSkin']) fillSelect(id, EFF_OPTS)
+const slotOpts: [number, string][] = [1, 2, 3, 4, 5, 6, 7].map(n => [n, 'C' + n])
+fillSelect('fSlot', slotOpts)
+fillSelect('wSlot', slotOpts)
+
+// ---------- библиотека ----------
+
+const cur = () => lib.find(p => p.id === selId)!
+
+function renderList() {
+  $('presetList').innerHTML = [...lib].sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name)).map(p =>
+    `<button class="card${p.id === selId ? ' on' : ''}" data-id="${p.id}"><canvas width="300" height="200" data-th="${p.id}"></canvas><span class="n">${esc(p.name)}<i>C${p.slot}</i></span><span class="d">${esc(simShort(p.values.filmSimulation))}</span></button>`).join('')
+  void drawThumbs()
+  renderCur()
+}
+function renderCur() {
+  const p = cur()
+  $('curName').textContent = p.name || '—'
+  $('curSub').textContent = `C${p.slot} · ${simShort(p.values.filmSimulation)}`
+}
+
+// миниатюры пресетов на общем эталоне
+let thumbSrc: ImageData | null = null
+async function loadThumbSrc() {
+  const r = await getRef('__thumbs__')
+  let img: ImageData
+  if (r.blob) { try { const bm = await createImageBitmap(r.blob); img = fitData(bm, bm.width, bm.height, 300) } catch { img = fitData0() } }
+  else img = fitData0()
+  thumbSrc = img
+}
+function fitData0(): ImageData {
+  refData ??= drawReference()
+  const c = document.createElement('canvas'); c.width = refData.width; c.height = refData.height
+  c.getContext('2d')!.putImageData(refData, 0, 0)
+  return fitData(c, c.width, c.height, 300)
+}
+async function drawThumbs(only?: string) {
+  if (!thumbSrc) await loadThumbSrc()
+  const src = thumbSrc!
+  for (const p of lib) {
+    if (only && p.id !== only) continue
+    const cv = document.querySelector<HTMLCanvasElement>(`canvas[data-th="${p.id}"]`)
+    if (!cv) continue
+    cv.width = src.width; cv.height = src.height
+    cv.getContext('2d')!.putImageData(simulate(src, p.values), 0, 0)
+  }
+}
+let thumbTimer = 0
+const scheduleThumb = () => { clearTimeout(thumbTimer); thumbTimer = window.setTimeout(() => void drawThumbs(selId), 250) }
+$('presetList').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')
+  if (!b) return
+  selId = b.dataset.id!; saveLib(); renderList(); renderEditor(); void loadPreviewSource()
+})
+
+// вкладки
+document.querySelector('.tabs')!.addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]')
+  if (!b) return
+  showTab(b.dataset.tab!)
+})
+function showTab(t: string) {
+  document.querySelectorAll<HTMLElement>('.tabs [data-tab]').forEach(x => x.classList.toggle('on', x.dataset.tab === t))
+  for (const n of ['presets', 'edit', 'camera']) $('pane-' + n).classList.toggle('hid', n !== t)
+}
+
+type NumKey = keyof PresetUIValues
+const RANGES: [string, NumKey][] = [
+  ['fWbR', 'wbShiftR'], ['fWbB', 'wbShiftB'], ['fHi', 'highlightTone'], ['fSh', 'shadowTone'], ['fColor', 'color'],
+  ['fSharp', 'sharpness'], ['fNr', 'noiseReduction'], ['fClar', 'clarity'], ['fWC', 'monoWC'], ['fMG', 'monoMG'],
+]
+const SELECTS: [string, NumKey][] = [
+  ['fSim', 'filmSimulation'], ['fWb', 'whiteBalance'], ['fDr', 'dynamicRange'], ['fGrain', 'grainEffect'],
+  ['fCC', 'colorChrome'], ['fCCB', 'colorChromeFxBlue'], ['fSkin', 'smoothSkin'],
+]
+function setOut(inp: HTMLInputElement) { inp.parentElement!.querySelector('output')!.textContent = sign(Number(inp.value)) }
+
+function renderEditor() {
+  const p = cur()
+  $<HTMLInputElement>('fName').value = p.name
+  $<HTMLSelectElement>('fSlot').value = String(p.slot)
+  $<HTMLSelectElement>('wSlot').value = String(p.slot)
+  $<HTMLTextAreaElement>('fNote').value = p.note
+  for (const [id, k] of SELECTS) $<HTMLSelectElement>(id).value = String(p.values[k])
+  for (const [id, k] of RANGES) { const i = $<HTMLInputElement>(id); i.value = String(p.values[k]); setOut(i) }
+  $<HTMLInputElement>('fCt').value = String(p.values.wbColorTemp)
+  refreshDeps(); updateLink(); renderCur()
+}
+function refreshDeps() {
+  const v = cur().values
+  const mono = MONOCHROME_SIMS.has(v.filmSimulation)
+  $('wrapColor').classList.toggle('hid', mono)
+  $('wrapWC').classList.toggle('hid', !mono)
+  $('wrapMG').classList.toggle('hid', !mono)
+  $('wrapCt').classList.toggle('hid', v.whiteBalance !== WBMode.ColorTemp)
+}
+function updateLink() {
+  const p = cur()
+  $<HTMLAnchorElement>('fkLink').href = 'https://filmkit.eggrice.soy/#preset=' + encodePresetUrl(p.name, p.values)
+}
+const cleanName = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 _\-.]/g, '').slice(0, 25)
+
+$('edPanel').addEventListener('input', e => {
+  const t = e.target as HTMLInputElement
+  const p = cur()
+  if (t.id === 'fName') { const c = cleanName(t.value); if (c !== t.value) t.value = c; p.name = c }
+  else if (t.id === 'fNote') p.note = t.value
+  else if (t.id === 'fCt') p.values.wbColorTemp = Math.max(2500, Math.min(10000, Number(t.value) || 6500))
+  else {
+    const r = RANGES.find(x => x[0] === t.id)
+    if (r) { (p.values as unknown as Record<string, number>)[r[1]] = Number(t.value); setOut(t) }
+  }
+  saveLib(); updateLink()
+  if (t.id === 'fName') { renderList() }
+  else if (t.id !== 'fNote') { schedulePreview(); scheduleThumb() }
+})
+$('edPanel').addEventListener('change', e => {
+  const t = e.target as HTMLSelectElement
+  const p = cur()
+  if (t.id === 'fSlot') { p.slot = Number(t.value); $<HTMLSelectElement>('wSlot').value = t.value; renderList() }
+  const s = SELECTS.find(x => x[0] === t.id)
+  if (s) {
+    (p.values as unknown as Record<string, number>)[s[1]] = Number(t.value)
+    if (s[1] === 'filmSimulation') renderList()
+    refreshDeps(); schedulePreview(); scheduleThumb(); renderCur()
+  }
+  saveLib(); updateLink()
+})
+
+$('btnNew').onclick = () => {
+  const p: Preset = { id: uid(), name: 'NOU', slot: 7, note: '', values: V({ filmSimulation: FilmSim.Provia, whiteBalance: WBMode.Auto }) }
+  lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor(); void loadPreviewSource()
+}
+$('btnDup').onclick = async () => {
+  const s = cur()
+  const p: Preset = { ...structuredClone(s), id: uid(), name: cleanName(s.name + ' 2') }
+  try { await copyOwn(s.id, p.id) } catch { /* без фото */ }
+  lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor(); void loadPreviewSource()
+}
+$('btnDel').onclick = async () => {
+  if (lib.length < 2) return
+  if (await ask('Удалить пресет?', `<p>«${esc(cur().name)}» будет удалён из библиотеки. Камера не затрагивается.</p>`, 'Удалить')) {
+    try { await removeOwn(selId) } catch { /* ok */ }
+    lib = lib.filter(p => p.id !== selId); selId = lib[0].id; saveLib(); renderList(); renderEditor(); void loadPreviewSource()
+  }
+}
+
+// ---------- диалоги ----------
+
+const dlg = $<HTMLDialogElement>('dlg')
+function modal(title: string, html: string, btns: { label: string; primary?: boolean; value: string }[]): Promise<string> {
+  $('dlgTitle').textContent = title
+  $('dlgBody').innerHTML = html
+  const box = $('dlgBtns')
+  box.innerHTML = btns.map((b, i) => `<button data-i="${i}" class="${b.primary ? 'p' : ''}">${esc(b.label)}</button>`).join('')
+  dlg.showModal()
+  return new Promise(res => {
+    const done = (v: string) => { dlg.close(); res(v) }
+    box.onclick = e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-i]'); if (b) done(btns[Number(b.dataset.i)].value) }
+    dlg.oncancel = () => res('')
+  })
+}
+const ask = async (t: string, h: string, ok: string) => (await modal(t, h, [{ label: 'Отмена', value: '' }, { label: ok, primary: true, value: 'ok' }])) === 'ok'
+const info = (t: string, h: string) => modal(t, h, [{ label: 'OK', primary: true, value: 'ok' }])
+
+async function copyText(text: string) { try { await navigator.clipboard.writeText(text); return true } catch { return false } }
+function tryDownload(name: string, text: string) {
+  if (saveText(name, text)) { info('Файл сохранён', `<p>${esc(name)} — в папке «Загрузки» (Download/MyFuji).</p>`); return }
+  try {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+    a.download = name; document.body.appendChild(a); a.click(); a.remove()
+  } catch { /* недоступно во встроенном окне */ }
+}
+const stamp = () => { const d = new Date(); const z = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}` }
+
+async function exportText(title: string, fname: string, text: string) {
+  const r = await modal(title, `<p class="mute">Скопируйте текст или скачайте файл и сохраните в D:\\Claude\\Foto-Fujifilm.</p><textarea readonly>${esc(text)}</textarea>`,
+    [{ label: 'Скачать', value: 'dl' }, { label: 'Копировать', value: 'cp' }, { label: 'Закрыть', primary: true, value: '' }])
+  if (r === 'cp') await copyText(text)
+  if (r === 'dl') tryDownload(fname, text)
+}
+$('btnExport').onclick = () => exportText('Экспорт библиотеки', `presety-xh2_${stamp()}.json`, JSON.stringify({ app: 'fuji-preseturi', v: 1, presets: lib }, null, 1))
+$('btnImport').onclick = async () => {
+  const r = await modal('Импорт библиотеки', '<p>Вставьте экспортированный текст или выберите файл .json.</p><textarea id="impTa"></textarea>',
+    [{ label: 'Выбрать файл', value: 'file' }, { label: 'Отмена', value: '' }, { label: 'Импорт текста', primary: true, value: 'paste' }])
+  if (r === 'paste') importJson(($<HTMLTextAreaElement>('impTa')).value)
+  if (r === 'file') $<HTMLInputElement>('fileIn').click()
+}
+$<HTMLInputElement>('fileIn').onchange = async e => {
+  const f = (e.target as HTMLInputElement).files?.[0]
+  if (f) importJson(await f.text())
+  ;(e.target as HTMLInputElement).value = ''
+}
+function importJson(text: string) {
+  try {
+    const d = JSON.parse(text)
+    const arr: Preset[] = Array.isArray(d) ? d : d.presets
+    if (!Array.isArray(arr) || !arr.length) throw new Error()
+    let n = 0
+    for (const raw of arr) {
+      if (!raw || typeof raw.name !== 'string' || !raw.values) continue
+      lib.push({ id: uid(), name: cleanName(raw.name), slot: Number(raw.slot) || 7, note: String(raw.note ?? ''), values: { ...PRESET_DEFAULTS, ...raw.values } }); n++
+    }
+    saveLib(); renderList(); info('Импорт', `<p>Добавлено пресетов: ${n}.</p>`)
+  } catch { info('Ошибка импорта', '<p>Текст не является экспортом этого приложения.</p>') }
+}
+
+// ---------- просмотр ----------
+
+const pv = $<HTMLCanvasElement>('pv')
+const pctx = pv.getContext('2d', { willReadFrequently: true })!
+let refData: ImageData | null = null
+let srcData: ImageData | null = null      // исходник для приблизительного просмотра
+let srcKind: 'ref' | 'photo' = 'ref'
+let srcOwn = false
+let camBefore: ImageBitmap | null = null  // точный режим: кадр без изменений
+let camAfter: ImageBitmap | null = null   // точный режим: кадр с пресетом
+let exactMode = false
+let afterData: ImageData | null = null
+let pvTimer = 0
+
+function fitData(img: CanvasImageSource, w: number, h: number, maxW = 1200): ImageData {
+  const s = Math.min(1, maxW / w)
+  const W = Math.round(w * s), H = Math.round(h * s)
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const x = c.getContext('2d')!; x.drawImage(img, 0, 0, W, H)
+  return x.getImageData(0, 0, W, H)
+}
+
+function note() {
+  const t = exactMode ? 'Точный просмотр: снимок обработан процессором камеры с настройками пресета.'
+    : srcKind === 'photo' ? (srcOwn ? 'Фото этого пресета.' : 'Общий эталон для всех пресетов.') + ' Приблизительный просмотр: эффект поверх уже готового JPEG; точный результат — кнопка «RAF → в камере».'
+      : 'Эталонный снимок. Приблизительный просмотр для сравнения пресетов; точный результат — кнопка «RAF → в камере».'
+  $('pvNote').textContent = t
+  $('pvTagR').textContent = exactMode ? 'Камера' : 'После (прибл.)'
+  $('pvRef').classList.toggle('hid', !srcOwn && !exactMode)
+  $('pvRef').textContent = exactMode ? 'Выйти из режима камеры' : 'Убрать фото пресета'
+  $('pvAll').classList.toggle('hid', !srcOwn || exactMode)
+}
+
+async function loadPreviewSource() {
+  if (exactMode) { schedulePreview(); return }
+  const ref = await getRef(selId)
+  const blob = ref.blob
+  srcOwn = ref.own
+  if (blob) {
+    try { const bm = await createImageBitmap(blob); srcData = fitData(bm, bm.width, bm.height); srcKind = 'photo' }
+    catch { srcData = null }
+  } else srcData = null
+  if (!srcData) { refData ??= drawReference(); srcData = refData; srcKind = 'ref' }
+  note(); renderPreview()
+}
+
+function schedulePreview() {
+  clearTimeout(pvTimer)
+  pvTimer = window.setTimeout(() => { exactMode ? void renderExact() : renderPreview() }, exactMode ? 500 : 40)
+}
+
+function renderPreview() {
+  if (exactMode || !srcData) return
+  afterData = simulate(srcData, cur().values)
+  if (pv.width !== srcData.width || pv.height !== srcData.height) { pv.width = srcData.width; pv.height = srcData.height }
+  composite()
+}
+
+function composite() {
+  const split = Number($<HTMLInputElement>('pvSplit').value) / 100
+  const W = pv.width, H = pv.height
+  const sx = Math.round(W * split)
+  if (exactMode && camBefore && camAfter) {
+    pctx.drawImage(camAfter, 0, 0, W, H)
+    pctx.save(); pctx.beginPath(); pctx.rect(0, 0, sx, H); pctx.clip(); pctx.drawImage(camBefore, 0, 0, W, H); pctx.restore()
+  } else if (srcData && afterData) {
+    pctx.putImageData(afterData, 0, 0)
+    pctx.putImageData(srcData, 0, 0, 0, 0, sx, H)
+  }
+  const bar = $('pvBar')
+  bar.style.left = `${pv.offsetLeft + split * pv.clientWidth - 1}px`
+  bar.style.top = `${pv.offsetTop}px`; bar.style.height = `${pv.clientHeight}px`
+  const tl = $('pvTagL'), tr = $('pvTagR')
+  tl.style.top = tr.style.top = `${pv.offsetTop + 10}px`
+  tl.style.left = `${pv.offsetLeft + 10}px`
+  tr.style.right = `${box.clientWidth - pv.offsetLeft - pv.clientWidth + 10}px`
+  drawHist()
+}
+window.addEventListener('resize', () => composite())
+
+// гистограмма результата
+const hist = $<HTMLCanvasElement>('hist')
+function drawHist() {
+  let d: ImageData | null = null
+  if (exactMode && camAfter) {
+    const c = document.createElement('canvas'); c.width = 320; c.height = Math.round(320 * camAfter.height / camAfter.width)
+    const x = c.getContext('2d')!; x.drawImage(camAfter, 0, 0, c.width, c.height); d = x.getImageData(0, 0, c.width, c.height)
+  } else d = afterData
+  if (!d) return
+  const r = new Uint32Array(256), g = new Uint32Array(256), b = new Uint32Array(256)
+  const a = d.data, step = Math.max(1, Math.floor(a.length / 4 / 60000)) * 4
+  for (let i = 0; i < a.length; i += step) { r[a[i]]++; g[a[i + 1]]++; b[a[i + 2]]++ }
+  let mx = 1; for (let i = 2; i < 254; i++) mx = Math.max(mx, r[i], g[i], b[i])
+  const W = hist.width = hist.clientWidth * devicePixelRatio || 320, H = hist.height = 64 * devicePixelRatio
+  const x = hist.getContext('2d')!
+  x.clearRect(0, 0, W, H); x.globalCompositeOperation = 'lighter'
+  for (const [arr, col] of [[r, '#d9423a'], [g, '#3fae5a'], [b, '#3b78e0']] as [Uint32Array, string][]) {
+    x.beginPath(); x.moveTo(0, H)
+    for (let i = 0; i < 256; i++) x.lineTo(i / 255 * W, H - Math.min(1, arr[i] / mx) * H)
+    x.lineTo(W, H); x.closePath(); x.fillStyle = col; x.globalAlpha = .55; x.fill()
+  }
+  x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'
+}
+$('pvSplit').addEventListener('input', composite)
+// перетаскивание границы прямо по снимку
+const box = $('pvBox')
+const dragTo = (e: PointerEvent) => { const r = pv.getBoundingClientRect(); $<HTMLInputElement>('pvSplit').value = String(Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * 100)); composite() }
+box.addEventListener('pointerdown', e => { box.setPointerCapture(e.pointerId); dragTo(e) })
+box.addEventListener('pointermove', e => { if (box.hasPointerCapture(e.pointerId)) dragTo(e) })
+
+$('pvPhoto').onclick = () => $<HTMLInputElement>('photoIn').click()
+$<HTMLInputElement>('photoIn').onchange = async e => {
+  const f = (e.target as HTMLInputElement).files?.[0]
+  ;(e.target as HTMLInputElement).value = ''
+  if (!f) return
+  try {
+    const bm = await createImageBitmap(f)
+    const d = fitData(bm, bm.width, bm.height, 1600)
+    const c = document.createElement('canvas'); c.width = d.width; c.height = d.height; c.getContext('2d')!.putImageData(d, 0, 0)
+    const blob: Blob = await new Promise(r => c.toBlob(b => r(b!), 'image/jpeg', 0.9))
+    $('pvNote').textContent = 'Сохранение фото…'
+    await setOwn(selId, blob)
+    exactMode = false
+    await loadPreviewSource()
+  } catch (err) { info('Не удалось сохранить фото', `<p>${String(err).includes('no-assets') ? 'Хранилище фото недоступно в этом окне.' : 'Выберите JPEG или PNG.'}</p>`); note() }
+}
+$('pvAll').onclick = async () => {
+  await makeGlobal(selId); thumbSrc = null; void drawThumbs(); await loadPreviewSource()
+  info('Общий эталон', '<p>Это фото теперь показывается у всех пресетов, у которых нет своего фото.</p>')
+}
+$('pvRef').onclick = async () => {
+  if (exactMode) { exactMode = false; await loadPreviewSource(); return }
+  await removeOwn(selId); await loadPreviewSource()
+}
+
+// ---------- камера ----------
+
+const logLines: string[] = []
+const log = (m: string) => { logLines.push(`${new Date().toLocaleTimeString()}  ${m}`); if (logLines.length > 400) logLines.shift() }
+const cam = new FujiCamera(log)
+let slotData: PresetData[] = []
+let busy = false
+
+function setBusy(b: boolean, msg?: string) {
+  busy = b
+  $<HTMLButtonElement>('btnConnect').disabled = b
+  $<HTMLButtonElement>('btnRead').disabled = b || !cam.connected
+  $<HTMLButtonElement>('btnWrite').disabled = b || !cam.connected || !slotData.length
+  $<HTMLButtonElement>('pvRaf').disabled = b || !cam.connected
+  $('writeHint').textContent = msg ?? (!cam.connected ? 'Подключите камеру и прочитайте слоты.' : !slotData.length ? 'Перед записью прочитайте слоты.' : 'Перед записью создаётся резервная копия.')
+}
+function camText() {
+  $('camStatus').classList.toggle('on', cam.connected)
+  $('camText').textContent = cam.connected ? (cam.modelName || cam.deviceName) : 'Камера не подключена'
+  $('btnConnect').textContent = cam.connected ? 'Отключить' : 'Подключить'
+  $('btnConnect').classList.toggle('p', !cam.connected)
+}
+
+$('btnConnect').onclick = async () => {
+  if (cam.connected) { await cam.disconnect(); slotData = []; exactMode = false; renderSlots(); camText(); setBusy(false); void loadPreviewSource(); return }
+  if (!USBTransport.isSupported()) {
+    info('USB недоступен', '<p>Этот браузер или это окно не даёт доступа к USB.</p><ul><li>Используйте Google Chrome (ПК или Android).</li><li>Если страница открыта внутри другого приложения, откройте файл приложения прямо в Chrome.</li></ul><p>Запасной вариант: «Открыть в FilmKit» отправляет пресет в FilmKit, который пишет его в камеру.</p>')
+    return
+  }
+  setBusy(true, 'Подключение…')
+  let r: Awaited<ReturnType<typeof cam.connect>>
+  try { r = await cam.connect() } catch (err) { r = { ok: false, error: String(err) } }
+  camText(); setBusy(false)
+  if (!r.ok) {
+    const map: Record<string, string> = {
+      security: 'Браузер заблокировал USB в этом окне. Откройте приложение прямо в Chrome или используйте FilmKit.',
+      'interface-busy': 'Камера занята другой программой (X Acquire, X RAW STUDIO, Fuji X Weekly). Закройте её и переподключите кабель.',
+    }
+    if (r.error !== 'cancelled') info('Не удалось подключиться', `<p>${esc(map[r.error] ?? 'Ошибка: ' + r.error)}</p><p class="mute">Проверьте: камера включена, режим USB RAW CONV./BACKUP RESTORE, кабель передачи данных.</p>`)
+    return
+  }
+  await readSlots()
+}
+$('btnRead').onclick = () => readSlots()
+
+async function readSlots() {
+  if (busy || !cam.connected) return
+  setBusy(true, 'Чтение слотов…')
+  try {
+    slotData = await cam.scanPresets()
+    if (!slotData.length) info('Слоты недоступны', '<p>Камера не ответила на чтение пресетов. Пришлите журнал подключения (кнопка под таблицей).</p>')
+    else addBackup(slotData)
+  } catch (err) { log('Read error: ' + err); info('Ошибка чтения', `<p>${esc(String(err))}</p>`) }
+  setBusy(false); renderSlots()
+  if (slotData.length) showTab('camera')
+}
+
+function renderSlots() {
+  if (!slotData.length) {
+    $('slots').innerHTML = `<p class="empty">${cam.connected ? 'Нажмите «Прочитать слоты».' : 'Подключите камеру по USB и нажмите «Прочитать слоты». В камере: подключение к ПК → USB RAW CONV./BACKUP RESTORE.'}</p>`
+    return
+  }
+  $('slots').innerHTML = `<div class="scroll"><table><thead><tr><th>Слот</th><th>Название</th><th>Содержимое</th><th></th></tr></thead><tbody>${
+    slotData.map(s => `<tr><td class="s">C${s.slot}</td><td>${esc(s.name)}</td><td>${esc(summary(translatePresetToUI(s.settings)))}</td><td><button data-imp="${s.slot}">В библиотеку</button></td></tr>`).join('')
+  }</tbody></table></div>`
+}
+$('slots').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-imp]')
+  if (!b) return
+  const s = slotData.find(x => x.slot === Number(b.dataset.imp))!
+  const p: Preset = { id: uid(), name: cleanName(s.name) || 'C' + s.slot, slot: s.slot, note: 'Импорт из камеры ' + stamp(), values: translatePresetToUI(s.settings) }
+  lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor(); void loadPreviewSource(); showTab('presets')
+})
+
+// точный просмотр: RAF → процессор камеры
+$('pvRaf').onclick = () => $<HTMLInputElement>('rafIn').click()
+$<HTMLInputElement>('rafIn').onchange = async e => {
+  const f = (e.target as HTMLInputElement).files?.[0]
+  ;(e.target as HTMLInputElement).value = ''
+  if (!f || !cam.connected) return
+  setBusy(true, `Загрузка RAF в камеру (${(f.size / 1048576).toFixed(0)} МБ)…`)
+  try {
+    const jpeg = await cam.loadRaf(await f.arrayBuffer())
+    camBefore = await createImageBitmap(new Blob([jpeg as BlobPart], { type: 'image/jpeg' }))
+    pv.width = Math.min(1600, camBefore.width); pv.height = Math.round(pv.width * camBefore.height / camBefore.width)
+    exactMode = true; note()
+    setBusy(false)
+    await renderExact()
+  } catch (err) { setBusy(false); info('Ошибка RAF', `<p>${esc(String(err))}</p><p class="mute">RAF должен быть снят этой же моделью камеры.</p>`) }
+}
+
+function toConv(v: PresetUIValues): ConversionParams {
+  const c: ConversionParams = {
+    filmSimulation: v.filmSimulation, highlightTone: v.highlightTone, shadowTone: v.shadowTone, sharpness: v.sharpness,
+    noiseReduction: v.noiseReduction, clarity: v.clarity, wbShiftR: v.wbShiftR, wbShiftB: v.wbShiftB,
+    grainEffect: v.grainEffect, colorChromeEffect: v.colorChrome, colorChromeFxBlue: v.colorChromeFxBlue, smoothSkinEffect: v.smoothSkin,
+    whiteBalance: v.whiteBalance,
+  }
+  if (!MONOCHROME_SIMS.has(v.filmSimulation)) c.color = v.color
+  if (v.whiteBalance === WBMode.ColorTemp) c.wbColorTemp = v.wbColorTemp
+  if (v.dynamicRange) c.dynamicRange = v.dynamicRange
+  return c
+}
+async function renderExact() {
+  if (!exactMode || !cam.rafLoaded) return
+  $('pvNote').textContent = 'Камера обрабатывает снимок…'
+  try {
+    const v = cur().values
+    const jpeg = await cam.reconvert(base => patchProfile(base, toConv(v)))
+    camAfter = await createImageBitmap(new Blob([jpeg as BlobPart], { type: 'image/jpeg' }))
+    note(); composite()
+  } catch (err) { if (!String(err).includes('Cancelled')) { log('Render error: ' + err); $('pvNote').textContent = 'Ошибка обработки в камере: ' + err } }
+}
+
+// резервные копии
+const toBackupSlots = (d: PresetData[]): SlotBackup[] => d.map(s => ({ slot: s.slot, name: s.name, settings: s.settings.map(x => ({ id: x.id, bytes: Array.from(x.bytes) })) }))
+function addBackup(d: PresetData[]) {
+  const all = load<Backup[]>(K_BAK, [])
+  all.unshift({ id: uid(), date: new Date().toLocaleString('ru'), model: cam.modelName || cam.deviceName, slots: toBackupSlots(d) })
+  save(K_BAK, all.slice(0, 15))
+}
+$('btnBackups').onclick = async () => {
+  const all = load<Backup[]>(K_BAK, [])
+  if (!all.length) { info('Резервные копии', '<p>Пока нет. Копия создаётся автоматически при каждом чтении слотов и перед каждой записью.</p>'); return }
+  await modal('Резервные копии', `<p class="mute">Последние ${all.length}. Восстановление записывает обратно все слоты из копии.</p><table><tbody>${
+    all.map((b, i) => `<tr><td>${esc(b.date)}<br><span class="mute">${esc(b.model)} · ${b.slots.map(s => esc(s.name)).join(', ')}</span></td><td><button data-b="x${i}">Экспорт</button> <button data-b="r${i}">Восстановить</button></td></tr>`).join('')
+  }</tbody></table>`, [{ label: 'Закрыть', primary: true, value: '' }])
+}
+$('dlgBody').addEventListener('click', async e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-b]')
+  if (!b) return
+  const bk = load<Backup[]>(K_BAK, [])[Number(b.dataset.b!.slice(1))]
+  dlg.close()
+  if (b.dataset.b![0] === 'x') return exportText('Экспорт копии', `backup-sloty-xh2_${stamp()}.json`, JSON.stringify(bk))
+  if (!cam.connected) return info('Камера не подключена', '<p>Подключите камеру для восстановления.</p>')
+  if (!await ask('Восстановить копию?', `<p>Будут записаны обратно слоты (${bk.slots.length}) от ${esc(bk.date)}.</p>`, 'Восстановить')) return
+  setBusy(true, 'Восстановление…')
+  const errs: string[] = []
+  for (const s of bk.slots) {
+    const settings: RawProp[] = s.settings.map(x => ({ id: x.id, name: '', bytes: new Uint8Array(x.bytes), value: 0 }))
+    try { const r = await cam.writePreset(s.slot, s.name, settings); if (!r.ok) errs.push(`C${s.slot}: ${r.warnings.join('; ')}`) }
+    catch (err) { errs.push(`C${s.slot}: ${err}`) }
+  }
+  setBusy(false); await readSlots()
+  info(errs.length ? 'Частично восстановлено' : 'Восстановлено', errs.length ? `<ul>${errs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p>Все слоты записаны и проверены.</p>')
+})
+
+// запись
+$('btnWrite').onclick = async () => {
+  const p = cur()
+  const slot = Number($<HTMLSelectElement>('wSlot').value)
+  const base = slotData.find(s => s.slot === slot)
+  if (!base) return info('Слот не прочитан', '<p>Прочитайте слоты ещё раз.</p>')
+  if (!p.name.trim()) return info('Нет названия', '<p>Дайте пресету название.</p>')
+  const ok = await ask(`Записать «${p.name}» в C${slot}?`,
+    `<p>Сейчас в C${slot}: <b>${esc(base.name)}</b><br><span class="mute">${esc(summary(translatePresetToUI(base.settings)))}</span></p><p>Будет: <b>${esc(p.name)}</b><br><span class="mute">${esc(summary(p.values))}</span></p><p class="mute">Записываются только параметры изображения. Фокус, ISO и режим съёмки в слоте не меняются.</p>`,
+    'Записать')
+  if (!ok) return
+  addBackup(slotData)
+  let props = translateUIToPresetProps(p.values, base.settings)
+  if (p.values.dynamicRange === 0) {
+    const b = base.settings.find(x => x.id === 0xD190)
+    props = b ? props.map(x => (x.id === 0xD190 ? { ...x, bytes: b.bytes } : x)) : props.filter(x => x.id !== 0xD190)
+  }
+  setBusy(true, `Запись в C${slot}…`)
+  let res: { ok: boolean; warnings: string[] }
+  try { res = await cam.writePreset(slot, p.name.trim(), props) } catch (err) { res = { ok: false, warnings: [String(err)] } }
+  setBusy(false); await readSlots()
+  if (res.ok) info(`Записано в C${slot}`, `<p>«${esc(p.name)}» записан и проверен.</p>${res.warnings.length ? `<p class="mute">Камера отклонила некоторые параметры (для части это нормально):</p><ul>${res.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}<p>В камере: диск на C${slot}, затем Q — проверить.</p>`)
+  else info('Запись не удалась', `<ul>${res.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul><p>Прежние слоты сохранены в «Резервные копии».</p>`)
+}
+
+$('btnLog').onclick = async () => {
+  const text = logLines.join('\n') || '(пусто)'
+  const r = await modal('Журнал подключения', `<textarea readonly>${esc(text)}</textarea>`, [{ label: 'Копировать', value: 'cp' }, { label: 'Закрыть', primary: true, value: '' }])
+  if (r === 'cp') copyText(text)
+}
+
+window.addEventListener('beforeunload', () => cam.emergencyClose())
+navigator.usb?.addEventListener?.('disconnect', () => { slotData = []; exactMode = false; void cam.disconnect().finally(() => { camText(); renderSlots(); setBusy(false); void loadPreviewSource() }) })
+
+
+// ---------- готовые рецепты и LUT ----------
+
+const slotSel = (id: string, v = 7) => `<select id="${id}">${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}"${n === v ? ' selected' : ''}>C${n}</option>`).join('')}</select>`
+
+$('btnRecipe').onclick = async () => {
+  const r = await modal('Готовый рецепт', `<p class="mute">Вставьте текст рецепта (например, из Fuji X Weekly): строки вида «Film Simulation: Classic Chrome», «Highlight: -1», «WB: Auto, +2 Red & -4 Blue».</p>
+    <div class="fl">Название<input id="rcName" maxlength="25" placeholder="RECIPE"></div>
+    <div class="fl">Слот${slotSel('rcSlot')}</div>
+    <textarea id="rcText" placeholder="Film Simulation: Classic Chrome&#10;Dynamic Range: DR200&#10;Highlight: -1&#10;Shadow: +1&#10;Color: +2"></textarea>`,
+    [{ label: 'Отмена', value: '' }, { label: 'Добавить', primary: true, value: 'ok' }])
+  if (r !== 'ok') return
+  const text = ($<HTMLTextAreaElement>('rcText')).value
+  const res = parseTextPreset(text)
+  if (!Object.keys(res.values).length) return info('Рецепт не распознан', '<p>Не найдено ни одного параметра. Проверьте текст.</p>')
+  const p: Preset = { id: uid(), name: cleanName(($<HTMLInputElement>('rcName')).value) || 'RECIPE', slot: Number(($<HTMLSelectElement>('rcSlot')).value), note: 'Готовый рецепт ' + stamp(), values: { ...PRESET_DEFAULTS, whiteBalance: WBMode.Auto, ...res.values } }
+  lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor(); void loadPreviewSource()
+  info('Рецепт добавлен', `<p>Распознано строк: ${res.recognized.length}${res.unrecognized.length ? `, не распознано: ${res.unrecognized.length}` : ''}.</p>${res.unrecognized.length ? `<ul>${res.unrecognized.slice(0, 8).map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}<p>Пресет «${esc(p.name)}» назначен на C${p.slot}. Записать: вкладка «Настройки» → «Записать в камеру».</p>`)
+}
+
+$('btnLut').onclick = () => $<HTMLInputElement>('lutIn').click()
+$<HTMLInputElement>('lutIn').onchange = async e => {
+  const f = (e.target as HTMLInputElement).files?.[0]
+  ;(e.target as HTMLInputElement).value = ''
+  if (!f) return
+  let lut
+  try { lut = parseCube(await f.text()) } catch (err) { return info('LUT не прочитан', `<p>${esc(String((err as Error).message ?? err))}</p>`) }
+  refData ??= drawReference()
+  const c = document.createElement('canvas'); c.width = refData.width; c.height = refData.height; c.getContext('2d')!.putImageData(refData, 0, 0)
+  const small = fitData(c, c.width, c.height, 150)
+  $('pvNote').textContent = 'Подбор рецепта под LUT…'
+  await new Promise(r => setTimeout(r, 30))
+  const fit = fitRecipe(small, lut)
+  note()
+  const base = cleanName((lut.title || f.name.replace(/\.cube$/i, '')).toUpperCase()) || 'LUT'
+  const r = await modal('Рецепт из LUT', `<p>Камера Fujifilm не принимает LUT-файлы для фото: слоты C хранят только параметры рецепта. MyFuji подобрал ближайший рецепт к «${esc(f.name)}».</p>
+    <p>Сходство (приблизительно): <b>${fit.score}%</b> · ${esc(summary(fit.values))}</p>
+    <div class="fl">Название<input id="lutName" maxlength="25" value="${esc(base)}"></div>
+    <div class="fl">Слот${slotSel('lutSlot')}</div>`,
+    [{ label: 'Отмена', value: '' }, { label: 'Добавить пресет', primary: true, value: 'ok' }])
+  if (r !== 'ok') return
+  const p: Preset = { id: uid(), name: cleanName(($<HTMLInputElement>('lutName')).value) || 'LUT', slot: Number(($<HTMLSelectElement>('lutSlot')).value), note: `Из LUT ${f.name}, сходство ~${fit.score}%`, values: fit.values }
+  lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor(); void loadPreviewSource(); showTab('edit')
+}
+
+// ---------- меню камеры ----------
+
+document.querySelector('.seg')!.addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-sub]')
+  if (!b) return
+  document.querySelectorAll<HTMLElement>('.seg [data-sub]').forEach(x => x.classList.toggle('on', x === b))
+  $('sub-slots').classList.toggle('hid', b.dataset.sub !== 'slots')
+  $('sub-menu').classList.toggle('hid', b.dataset.sub !== 'menu')
+  if (b.dataset.sub === 'menu') renderMenu()
+})
+fillSelect('mSlot', slotOpts)
+const drafts = new Map<number, PresetUIValues>()
+let menuDirty = false
+const mSlot = () => Number($<HTMLSelectElement>('mSlot').value)
+function draft(): PresetUIValues | null {
+  const s = slotData.find(x => x.slot === mSlot())
+  if (!s) return null
+  if (!drafts.has(s.slot)) drafts.set(s.slot, translatePresetToUI(s.settings))
+  return drafts.get(s.slot)!
+}
+$('mSlot').addEventListener('change', () => renderMenu())
+
+function ctlFor(key: string, v: PresetUIValues | null): string {
+  const dis = v ? '' : ' disabled'
+  const sel = (k: string, opts: [number, string][]) => `<select data-k="${k}"${dis}>${opts.map(([n, l]) => `<option value="${n}"${v && (v as unknown as Record<string, number>)[k] === n ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`
+  const rng = (k: string, lab: string, min: number, max: number, st = 1) => { const val = v ? (v as unknown as Record<string, number>)[k] : 0; return `<div class="sl"><span>${lab}</span><input type="range" data-k="${k}" min="${min}" max="${max}" step="${st}" value="${val}"${dis}><output>${sign(val)}</output></div>` }
+  switch (key) {
+    case 'filmSimulation': return sel(key, SIM_ORDER.map(n => [n, simName(n)]))
+    case 'grainEffect': return sel(key, GRAIN_OPTS)
+    case 'colorChrome': case 'colorChromeFxBlue': case 'smoothSkin': return sel(key, EFF_OPTS)
+    case 'whiteBalance': return sel(key, WB_OPTS) + rng('wbShiftR', 'Сдвиг R', -9, 9) + rng('wbShiftB', 'Сдвиг B', -9, 9)
+    case 'dynamicRange': return sel(key, DR_OPTS.slice(1))
+    case 'tone': return rng('highlightTone', 'Светлые', -2, 4, 0.5) + rng('shadowTone', 'Тени', -2, 4, 0.5)
+    case 'color': return rng('color', 'Цвет', -4, 4)
+    case 'sharpness': return rng('sharpness', 'Резкость', -4, 4)
+    case 'noiseReduction': return rng('noiseReduction', 'Шумоподавление', -4, 4)
+    case 'clarity': return rng('clarity', 'Четкость', -5, 5)
+    case 'mono': return rng('monoWC', 'Тёплый/холодный', -9, 9) + rng('monoMG', 'Пурпур/зелёный', -9, 9)
+  }
+  return ''
+}
+function itemHtml(it: MItem, v: PresetUIValues | null): string {
+  const cam = !it.key
+  return `<div class="mi${cam ? ' cam' : ''}"><div class="t"><span>${esc(it.ru)}</span>${cam ? '<i>только в камере</i>' : ''}</div>
+    <div class="e">${esc(it.en)}</div>
+    ${it.opts ? `<div class="o">${esc(it.opts)}</div>` : ''}
+    ${it.rec ? `<div class="r">Рекомендация: <b>${esc(it.rec)}</b></div>` : ''}
+    ${it.key ? `<div class="ctl">${ctlFor(it.key, v)}</div>` : ''}
+    ${it.sub ? `<div class="sub">${it.sub.map(x => itemHtml(x, v)).join('')}</div>` : ''}</div>`
+}
+function renderMenu() {
+  const v = draft()
+  const open = new Set([...document.querySelectorAll<HTMLDetailsElement>('#menuTree details[open]')].map(d => d.dataset.id))
+  $('menuTree').innerHTML = MENU.map((g, gi) => `<details data-id="g${gi}"${open.has('g' + gi) || (!open.size && gi === 0) ? ' open' : ''}><summary>${esc(g.ru)}</summary>${
+    g.sections.map((sec, si) => `<details data-id="g${gi}s${si}"${open.has(`g${gi}s${si}`) || (!open.size && gi === 0 && si === 0) ? ' open' : ''}><summary>${esc(sec.ru)}</summary>${sec.items.map(it => itemHtml(it, v)).join('')}</details>`).join('')
+  }</details>`).join('')
+  $('mHint').textContent = !cam.connected ? 'Подключите камеру и прочитайте слоты, чтобы менять параметры из приложения.'
+    : !slotData.length ? 'Прочитайте слоты.' : `Параметры слота C${mSlot()} (${slotData.find(x => x.slot === mSlot())?.name ?? ''}). Изменения сохраняются в камеру кнопкой «Записать».`
+  $<HTMLButtonElement>('mWrite').textContent = `Записать в C${mSlot()}`
+  $<HTMLButtonElement>('mWrite').disabled = busy || !v || !menuDirty
+}
+$('menuTree').addEventListener('input', e => {
+  const t = e.target as HTMLInputElement | HTMLSelectElement
+  const k = t.dataset.k; const v = draft()
+  if (!k || !v) return
+  ;(v as unknown as Record<string, number>)[k] = Number(t.value)
+  const o = t.parentElement?.querySelector('output'); if (o) o.textContent = sign(Number(t.value))
+  menuDirty = true; $<HTMLButtonElement>('mWrite').disabled = busy
+})
+$('mWrite').onclick = async () => {
+  const slot = mSlot(), base = slotData.find(x => x.slot === slot), v = drafts.get(slot)
+  if (!base || !v) return
+  if (!await ask(`Записать изменения в C${slot}?`, `<p>${esc(base.name)} → ${esc(summary(v))}</p><p class="mute">Перед записью создаётся резервная копия.</p>`, 'Записать')) return
+  addBackup(slotData)
+  setBusy(true, `Запись в C${slot}…`)
+  let res: { ok: boolean; warnings: string[] }
+  try { res = await cam.writePreset(slot, base.name, translateUIToPresetProps(v, base.settings)) } catch (err) { res = { ok: false, warnings: [String(err)] } }
+  setBusy(false); drafts.clear(); menuDirty = false
+  await readSlots(); showTab('camera'); renderMenu()
+  info(res.ok ? `Записано в C${slot}` : 'Запись не удалась', res.warnings.length ? `<ul>${res.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '<p>Слот записан и проверен.</p>')
+}
+
+// ---------- старт ----------
+renderList(); renderEditor(); camText(); renderSlots(); setBusy(false)
+void loadPreviewSource()
+void initPhotos(() => { thumbSrc = null; void drawThumbs(); if (!exactMode) void loadPreviewSource() })
+if (isAndroidApp) {
+  const r = document.createElement('div'); r.className = 'row'
+  r.innerHTML = `<button id="btnUpd">Проверить обновления</button>`
+  $('sub-slots').appendChild(r)
+  const v = document.createElement('p'); v.className = 'mute'; v.style.cssText = 'font-size:12px;margin:10px 0 0'
+  v.textContent = 'MyFuji для Android, версия ' + (window.MyFujiApp?.version() ?? '')
+  $('sub-slots').appendChild(v)
+  $('btnUpd').onclick = () => window.MyFujiApp?.checkUpdates()
+} else if ('serviceWorker' in navigator && location.protocol === 'https:' && !location.hostname.endsWith('claude.ai') && !location.hostname.includes('claudeusercontent')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {})
+}
+log('Приложение готово. WebUSB: ' + (USBTransport.isSupported() ? 'доступен' : 'недоступен'))
