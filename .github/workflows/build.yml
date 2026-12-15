@@ -17,6 +17,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.MYFUJI_KS_PASS != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -52,14 +54,20 @@ jobs:
           MYFUJI_KS_PASS: ${{ secrets.MYFUJI_KS_PASS }}
           MYFUJI_KS_FILE: ${{ runner.temp }}/myfuji.jks
         run: |
-          if [ -z "$MYFUJI_KS_PASS" ]; then echo "::error::Add repository secrets MYFUJI_KEYSTORE and MYFUJI_KS_PASS (Settings > Secrets and variables > Actions)"; exit 1; fi
+          if [ -z "$MYFUJI_KS_PASS" ]; then
+            echo "::warning::No signing secrets yet (MYFUJI_KEYSTORE, MYFUJI_KS_PASS): compile check only, no release"
+            gradle --no-daemon assembleDebug
+            exit 0
+          fi
           echo "${{ secrets.MYFUJI_KEYSTORE }}" | base64 -d > "$MYFUJI_KS_FILE"
           gradle --no-daemon assembleRelease -PversionCode=${{ github.run_number }} -PversionName=1.0.${{ github.run_number }}
 
       - name: Collect APK
+        if: ${{ env.HAS_KEY == 'true' }}
         run: cp android/app/build/outputs/apk/release/app-release.apk MyFuji.apk
 
       - name: Publish release (used by in-app auto-update)
+        if: ${{ env.HAS_KEY == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
