@@ -21,6 +21,7 @@ declare global {
 
 const pending = new Map<string, { res: (v: unknown) => void; rej: (e: unknown) => void }>()
 let seq = 0
+export let lastDiag = ''
 
 function call<T>(method: string, args: unknown[] = []): Promise<T> {
   const id = String(++seq)
@@ -83,7 +84,11 @@ if (window.MyFujiUSB && !('usb' in navigator)) {
   const usb = {
     async requestDevice(_opts: unknown) {
       const list = await call<NativeDev[]>('list')
-      if (!list.length) throw new DOMException('Камера не найдена. Подключите её кабелем USB-C.', 'NotFoundError')
+      if (!list.length) {
+        const all = await call<string[]>('listAll').catch(() => [] as string[])
+        lastDiag = all.length ? 'Android видит USB-устройства: ' + all.join('; ') : 'Android не видит ни одного USB-устройства'
+        throw new DOMException('Камера не найдена', 'NotFoundError')
+      }
       const ok = await call<boolean>('permission', [list[0].name])
       if (!ok) throw new DOMException('Доступ к USB не разрешён', 'SecurityError')
       return new BridgeDevice(list[0])

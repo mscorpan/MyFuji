@@ -66,6 +66,7 @@ class UsbBridge(private val act: MainActivity) {
                 val a = JSONArray(argsJson)
                 val result: String = when (method) {
                     "list" -> list()
+                    "listAll" -> listAll()
                     "permission" -> permission(a.getString(0)).toString()
                     "open" -> open(a.getString(0))
                     "transferOut" -> transferOut(a.getInt(0), a.getString(1)).toString()
@@ -94,6 +95,16 @@ class UsbBridge(private val act: MainActivity) {
                 put("productId", it.productId)
                 put("vendorId", it.vendorId)
             })
+        }
+        return arr.toString()
+    }
+
+    /** Every USB device Android sees, for diagnostics when the camera is not found. */
+    private fun listAll(): String {
+        val arr = JSONArray()
+        mgr.deviceList.values.forEach {
+            arr.put(String.format("%04X:%04X %s %s (класс %d, интерфейсов %d)", it.vendorId, it.productId,
+                it.manufacturerName ?: "", it.productName ?: "", it.deviceClass, it.interfaceCount))
         }
         return arr.toString()
     }

@@ -71,7 +71,7 @@ export class USBTransport {
       return { ok: true }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'NotFoundError') {
-        this.log('No camera selected')
+        this.log('Камера не найдена / не выбрана')
         return { ok: false, error: 'cancelled', detail: 'No camera selected' }
       } else if (err instanceof DOMException && err.name === 'SecurityError') {
         this.log('WebUSB blocked — needs HTTPS or localhost')

@@ -1,7 +1,7 @@
 // Пресеты X-H2 — библиотека пресетов, просмотр, запись в слоты C1–C7.
 // Протокол камеры (ptp/, profile/, util/, preset-url.ts) — из FilmKit (MIT, eggricesoy/filmkit).
 
-import { isAndroidApp, saveText } from './usb-bridge.ts'
+import { isAndroidApp, saveText, lastDiag } from './usb-bridge.ts'
 import { FujiCamera, type PresetData, type RawProp } from './ptp/session.ts'
 import { USBTransport } from './ptp/transport.ts'
 import { FilmSim, FilmSimLabels, WBMode, MONOCHROME_SIMS, GrainEffect } from './profile/enums.ts'
@@ -490,7 +490,14 @@ $('btnConnect').onclick = async () => {
       security: 'Браузер заблокировал USB в этом окне. Откройте приложение прямо в Chrome или используйте FilmKit.',
       'interface-busy': 'Камера занята другой программой (X Acquire, X RAW STUDIO, Fuji X Weekly). Закройте её и переподключите кабель.',
     }
-    if (r.error !== 'cancelled') info('Не удалось подключиться', `<p>${esc(map[r.error] ?? 'Ошибка: ' + r.error)}</p><p class="mute">Проверьте: камера включена, режим USB RAW CONV./BACKUP RESTORE, кабель передачи данных.</p>`)
+    if (r.error === 'cancelled') {
+      if (lastDiag) log(lastDiag)
+      info('Камера не найдена', `<p>${isAndroidApp ? 'Планшет не видит камеру по USB.' : 'Камера не выбрана в окне браузера.'}</p>
+        <p>1. Камера включена (не в режиме сна).<br>2. Меню камеры: Настройка → Настройка подключения → Настройка соединения USB → <b>USB RAW CONV./BACKUP RESTORE</b>.<br>3. Кабель USB-C ↔ USB-C, который передаёт данные (не только зарядный).<br>4. Отключите и снова подключите кабель, затем нажмите «Подключить».</p>
+        ${lastDiag ? `<p class="mute">${esc(lastDiag)}</p>` : ''}`)
+      return
+    }
+    info('Не удалось подключиться', `<p>${esc(map[r.error] ?? 'Ошибка: ' + r.error)}</p><p class="mute">Проверьте: камера включена, режим USB RAW CONV./BACKUP RESTORE, кабель передачи данных.</p>`)
     return
   }
   await readSlots()
