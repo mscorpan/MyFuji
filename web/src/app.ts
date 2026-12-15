@@ -120,7 +120,9 @@ function renderList() {
     `<button class="card${p.id === selId ? ' on' : ''}" data-id="${p.id}"><canvas width="300" height="200" data-th="${p.id}"></canvas><span class="n">${esc(p.name)}<i>C${p.slot}</i></span><span class="d">${esc(simShort(p.values.filmSimulation))}</span></button>`).join('')
   void drawThumbs()
   renderCur()
+  if (ready) updatePWrite()
 }
+let ready = false
 function renderCur() {
   const p = cur()
   $('curName').textContent = p.name || '—'
@@ -247,12 +249,18 @@ $('btnDup').onclick = async () => {
   try { await copyOwn(s.id, p.id) } catch { /* без фото */ }
   lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor(); void loadPreviewSource()
 }
-$('btnDel').onclick = async () => {
-  if (lib.length < 2) return
+const delPreset = async () => {
+  if (lib.length < 2) return info('Нельзя удалить', '<p>В библиотеке должен остаться хотя бы один пресет.</p>')
   if (await ask('Удалить пресет?', `<p>«${esc(cur().name)}» будет удалён из библиотеки. Камера не затрагивается.</p>`, 'Удалить')) {
     try { await removeOwn(selId) } catch { /* ok */ }
-    lib = lib.filter(p => p.id !== selId); selId = lib[0].id; saveLib(); renderList(); renderEditor(); void loadPreviewSource()
+    lib = lib.filter(p => p.id !== selId); selId = lib[0].id; saveLib(); renderList(); renderEditor(); renderCur(); void loadPreviewSource()
   }
+}
+$('btnDel').onclick = delPreset
+$('pDel').onclick = delPreset
+$('pWrite').onclick = () => {
+  $<HTMLSelectElement>('wSlot').value = String(cur().slot)
+  $('btnWrite').click()
 }
 
 // ---------- диалоги ----------
@@ -460,12 +468,20 @@ const cam = new FujiCamera(log)
 let slotData: PresetData[] = []
 let busy = false
 
+function updatePWrite() {
+  const p = lib.find(x => x.id === selId)
+  const btn = $<HTMLButtonElement>('pWrite')
+  btn.textContent = p ? `Записать «${p.name}» в C${p.slot}` : 'Записать в камеру'
+  btn.disabled = busy || !cam.connected || !slotData.length
+  $('pWriteHint').textContent = !cam.connected ? 'Камера не подключена: «Подключить» вверху.' : !slotData.length ? 'Сначала «Прочитать слоты».' : 'Перед записью создаётся резервная копия слотов.'
+}
 function setBusy(b: boolean, msg?: string) {
   busy = b
   $<HTMLButtonElement>('btnConnect').disabled = b
   $<HTMLButtonElement>('btnRead').disabled = b || !cam.connected
   $<HTMLButtonElement>('btnWrite').disabled = b || !cam.connected || !slotData.length
   $<HTMLButtonElement>('pvRaf').disabled = b || !cam.connected
+  updatePWrite()
   $('writeHint').textContent = msg ?? (!cam.connected ? 'Подключите камеру и прочитайте слоты.' : !slotData.length ? 'Перед записью прочитайте слоты.' : 'Перед записью создаётся резервная копия.')
 }
 function camText() {
@@ -768,6 +784,7 @@ $('mWrite').onclick = async () => {
 }
 
 // ---------- старт ----------
+ready = true
 renderList(); renderEditor(); camText(); renderSlots(); setBusy(false)
 void loadPreviewSource()
 void initPhotos(() => { thumbSrc = null; void drawThumbs(); if (!exactMode) void loadPreviewSource() })

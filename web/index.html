@@ -132,17 +132,24 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
   <div class="pane" id="pane-presets">
     <div class="grid2" id="presetList"></div>
     <div class="row">
-      <button id="btnNew">Новый</button>
-      <button id="btnDup">Копия</button>
-      <button id="btnExport">Экспорт</button>
-      <button id="btnImport">Импорт</button>
+      <button id="pWrite" class="rec">Записать в камеру</button>
+    </div>
+    <p class="mute" id="pWriteHint" style="font-size:12px;margin:6px 0 0"></p>
+    <div class="row">
+      <button id="btnNew">Новый пресет</button>
+      <button id="btnDup">Дублировать</button>
+      <button id="pDel">Удалить</button>
     </div>
     <div class="row">
       <button id="btnRecipe">Готовый рецепт</button>
       <button id="btnLut">Загрузить LUT</button>
     </div>
+    <div class="row">
+      <button id="btnExport">Сохранить в файл</button>
+      <button id="btnImport">Открыть файл</button>
+    </div>
     <input type="file" id="lutIn" accept=".cube,.CUBE" class="hid">
-    <p class="mute" style="font-size:12px;margin:12px 0 0">Библиотека хранится в этом браузере; для другого устройства — Экспорт / Импорт. Фото синхронизируются сами.</p>
+    <p class="mute" style="font-size:12px;margin:12px 0 0">Пресеты здесь — библиотека приложения. В камеру попадает только то, что записано кнопкой «Записать в камеру». Номер слота (C1–C7) меняется во вкладке «Настройки». «Дублировать» создаёт копию в библиотеке, камеру не трогает.</p>
   </div>
 
 <style>
