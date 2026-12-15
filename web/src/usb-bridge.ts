@@ -107,3 +107,9 @@ export function saveText(name: string, text: string, mime = 'application/json'):
   if (window.MyFujiApp) { window.MyFujiApp.saveFile(name, mime, b64encode(new TextEncoder().encode(text))); return true }
   return false
 }
+
+/** Save binary data: native in the Android app; returns false elsewhere (caller downloads). */
+export function saveBytes(name: string, data: Uint8Array, mime: string): boolean {
+  if (window.MyFujiApp) { window.MyFujiApp.saveFile(name, mime, b64encode(data)); return true }
+  return false
+}

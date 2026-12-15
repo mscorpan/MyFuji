@@ -294,6 +294,9 @@ export class USBTransport {
 
   private _transactionId = 0
 
+  /** Transaction id of the last command sent (TerminateOpenCapture needs it). */
+  get lastTransactionId(): number { return this._transactionId }
+
   private nextTransactionId(): number {
     return ++this._transactionId
   }

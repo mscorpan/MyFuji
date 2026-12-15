@@ -1,7 +1,7 @@
 // Пресеты X-H2 — библиотека пресетов, просмотр, запись в слоты C1–C7.
 // Протокол камеры (ptp/, profile/, util/, preset-url.ts) — из FilmKit (MIT, eggricesoy/filmkit).
 
-import { isAndroidApp, saveText, lastDiag } from './usb-bridge.ts'
+import { isAndroidApp, saveText, saveBytes, lastDiag } from './usb-bridge.ts'
 import { FujiCamera, type PresetData, type RawProp } from './ptp/session.ts'
 import { USBTransport } from './ptp/transport.ts'
 import { FilmSim, FilmSimLabels, WBMode, MONOCHROME_SIMS, GrainEffect } from './profile/enums.ts'
@@ -174,7 +174,8 @@ document.querySelector('.tabs')!.addEventListener('click', e => {
 })
 function showTab(t: string) {
   document.querySelectorAll<HTMLElement>('.tabs [data-tab]').forEach(x => x.classList.toggle('on', x.dataset.tab === t))
-  for (const n of ['presets', 'edit', 'lut', 'camera']) $('pane-' + n).classList.toggle('hid', n !== t)
+  for (const n of ['shoot', 'presets', 'edit', 'lut', 'camera']) $('pane-' + n).classList.toggle('hid', n !== t)
+  if (t === 'shoot') enterShoot(); else if (shootMode) leaveShoot()
   const wasLut = !!lutShown
   if (t === 'lut') { void lutRefresh(); if (lutSelId) void getLut(lutSelId).then(l => { lutShown = l; renderPreview() }) }
   else { lutShown = null; if (wasLut) renderPreview() }
@@ -341,6 +342,8 @@ let camAfter: ImageBitmap | null = null   // точный режим: кадр �
 let exactMode = false
 let afterData: ImageData | null = null
 let lutMetas: LutMeta[] = []
+let shootMode = false
+let liveOn = false
 let lutSelId: string | null = null
 let lutShown: Lut | null = null           // LUT, показанный на большом фото (вкладка LUT)
 let pvTimer = 0
@@ -439,8 +442,8 @@ $('pvSplit').addEventListener('input', composite)
 // перетаскивание границы прямо по снимку
 const box = $('pvBox')
 const dragTo = (e: PointerEvent) => { const r = pv.getBoundingClientRect(); $<HTMLInputElement>('pvSplit').value = String(Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * 100)); composite() }
-box.addEventListener('pointerdown', e => { box.setPointerCapture(e.pointerId); dragTo(e) })
-box.addEventListener('pointermove', e => { if (box.hasPointerCapture(e.pointerId)) dragTo(e) })
+box.addEventListener('pointerdown', e => { if (shootMode) { void shootTap(e); return } box.setPointerCapture(e.pointerId); dragTo(e) })
+box.addEventListener('pointermove', e => { if (!shootMode && box.hasPointerCapture(e.pointerId)) dragTo(e) })
 
 $('pvPhoto').onclick = () => $<HTMLInputElement>('photoIn').click()
 $<HTMLInputElement>('photoIn').onchange = async e => {
@@ -500,7 +503,7 @@ function camText() {
 }
 
 $('btnConnect').onclick = async () => {
-  if (cam.connected) { await cam.disconnect(); slotData = []; exactMode = false; renderSlots(); camText(); setBusy(false); void loadPreviewSource(); return }
+  if (cam.connected) { liveOn = false; await cam.disconnect(); slotData = []; if (shootMode) shootStatus(); exactMode = false; renderSlots(); camText(); setBusy(false); void loadPreviewSource(); return }
   if (!USBTransport.isSupported()) {
     info('USB недоступен', '<p>Этот браузер или это окно не даёт доступа к USB.</p><ul><li>Используйте Google Chrome (ПК или Android).</li><li>Если страница открыта внутри другого приложения, откройте файл приложения прямо в Chrome.</li></ul><p>Запасной вариант: «Открыть в FilmKit» отправляет пресет в FilmKit, который пишет его в камеру.</p>')
     return
@@ -517,7 +520,7 @@ $('btnConnect').onclick = async () => {
     if (r.error === 'cancelled') {
       if (lastDiag) log(lastDiag)
       info('Камера не найдена', `<p>${isAndroidApp ? 'Планшет не видит камеру по USB.' : 'Камера не выбрана в окне браузера.'}</p>
-        <p>1. Камера включена (не в режиме сна).<br>2. Меню камеры: Настройка → Настройка подключения → Настройка соединения USB → <b>USB RAW CONV./BACKUP RESTORE</b>.<br>3. Кабель USB-C ↔ USB-C, который передаёт данные (не только зарядный).<br>4. Отключите и снова подключите кабель, затем нажмите «Подключить».</p>
+        <p>1. Камера включена (не в режиме сна).<br>2. Меню камеры: Настройка → Настройка подключения → Настройка соединения USB → <b>USB RAW CONV./BACKUP RESTORE</b> (пресеты) или <b>USB TETHER SHOOTING AUTO</b> (съёмка).<br>3. Кабель USB-C ↔ USB-C, который передаёт данные (не только зарядный).<br>4. Отключите и снова подключите кабель, затем нажмите «Подключить».</p>
         ${lastDiag ? `<p class="mute">${esc(lastDiag)}</p>` : ''}`)
       return
     }
@@ -525,6 +528,7 @@ $('btnConnect').onclick = async () => {
     return
   }
   await readSlots()
+  if (shootMode) { shootStatus(); if (!liveOn) void liveToggle(true) }
 }
 $('btnRead').onclick = () => readSlots()
 
@@ -533,6 +537,7 @@ async function readSlots() {
   setBusy(true, 'Чтение слотов…')
   try {
     slotData = await cam.scanPresets()
+    if (!slotData.length && cam.canTether) { setBusy(false); renderSlots(); showTab('shoot'); return }
     if (!slotData.length) info('Слоты недоступны', '<p>Камера не ответила на чтение пресетов. Пришлите журнал подключения (кнопка под таблицей).</p>')
     else addBackup(slotData)
   } catch (err) { log('Read error: ' + err); info('Ошибка чтения', `<p>${esc(String(err))}</p>`) }
@@ -662,7 +667,7 @@ $('btnLog').onclick = async () => {
 }
 
 window.addEventListener('beforeunload', () => cam.emergencyClose())
-navigator.usb?.addEventListener?.('disconnect', () => { slotData = []; exactMode = false; void cam.disconnect().finally(() => { camText(); renderSlots(); setBusy(false); void loadPreviewSource() }) })
+navigator.usb?.addEventListener?.('disconnect', () => { liveOn = false; if (shootMode) shootStatus(); slotData = []; exactMode = false; void cam.disconnect().finally(() => { camText(); renderSlots(); setBusy(false); void loadPreviewSource() }) })
 
 
 // ---------- готовые рецепты и LUT ----------
@@ -682,6 +687,129 @@ $('btnRecipe').onclick = async () => {
   const p: Preset = { id: uid(), name: cleanName(($<HTMLInputElement>('rcName')).value) || 'RECIPE', slot: Number(($<HTMLSelectElement>('rcSlot')).value), note: 'Готовый рецепт ' + stamp(), values: { ...PRESET_DEFAULTS, whiteBalance: WBMode.Auto, ...res.values } }
   lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor(); void loadPreviewSource()
   info('Рецепт добавлен', `<p>Распознано строк: ${res.recognized.length}${res.unrecognized.length ? `, не распознано: ${res.unrecognized.length}` : ''}.</p>${res.unrecognized.length ? `<ul>${res.unrecognized.slice(0, 8).map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}<p>Пресет «${esc(p.name)}» назначен на C${p.slot}. Записать: вкладка «Настройки» → «Записать в камеру».</p>`)
+}
+
+
+// ---------- съёмка: живой вид, фокус касанием, спуск ----------
+let lastShot: { jpeg: Uint8Array; name: string } | null = null
+let shotUrl = ''
+let liveLoopRunning = false
+
+function shootStatus(t?: string) {
+  $('shStatus').textContent = t ?? (!cam.connected ? 'Камера не подключена. Нажмите «Подключить» вверху.'
+    : liveOn ? 'Живой вид включён. Нажмите на кадр, чтобы навести фокус.' : 'Живой вид выключен.')
+  $('shLive').textContent = liveOn ? 'Выключить живой вид' : 'Включить живой вид'
+  $<HTMLButtonElement>('shLive').disabled = !cam.connected
+  $<HTMLButtonElement>('shShot').disabled = !cam.connected
+}
+function enterShoot() {
+  shootMode = true
+  box.classList.add('shoot')
+  for (const id of ['pvTagL', 'pvTagR', 'pvBar', 'pvTools']) $(id).classList.add('hid')
+  $('pvNote').textContent = cam.connected ? 'Кадр с камеры.' : 'Подключите камеру, чтобы видеть кадр.'
+  shootStatus()
+  if (!liveOn) { pv.width = 1200; pv.height = 800; pctx.fillStyle = '#0b0b0d'; pctx.fillRect(0, 0, 1200, 800); drawHist() }
+  if (cam.connected && !liveOn) void liveToggle(true)
+}
+function leaveShoot() {
+  shootMode = false
+  box.classList.remove('shoot')
+  for (const id of ['pvTagL', 'pvTagR', 'pvBar', 'pvTools']) $(id).classList.remove('hid')
+  $('pvFocus').classList.add('hid')
+  if (liveOn) void liveToggle(false)
+  void loadPreviewSource()
+}
+async function liveToggle(on: boolean) {
+  if (!cam.connected) return shootStatus()
+  if (!on) { liveOn = false; await cam.liveStop().catch(() => {}); shootStatus(); return }
+  shootStatus('Включение живого вида…')
+  const err = await cam.liveStart().catch(e => String(e))
+  if (err) {
+    liveOn = false; shootStatus('Камера не включила живой вид.')
+    log('Live view: ' + err)
+    info('Живой вид недоступен', `<p>Камера ответила: ${esc(err)}.</p><p>Переключите камеру в режим съёмки с привязкой: Настройка → Настройка подключения → Настройка соединения USB → <b>USB TETHER SHOOTING AUTO</b>. Затем отключите и снова подключите кабель и нажмите «Подключить».</p>`)
+    return
+  }
+  liveOn = true; shootStatus()
+  if (!liveLoopRunning) void liveLoop()
+}
+async function liveLoop() {
+  liveLoopRunning = true
+  let fails = 0
+  while (liveOn && cam.connected) {
+    try {
+      const f = await cam.liveFrame()
+      if (f && shootMode) {
+        const bm = await createImageBitmap(new Blob([f as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }))
+        if (pv.width !== bm.width || pv.height !== bm.height) { pv.width = bm.width; pv.height = bm.height }
+        pctx.drawImage(bm, 0, 0); bm.close()
+        fails = 0
+      } else if (!f) { fails++; await new Promise(r => setTimeout(r, 80)) }
+    } catch (e) {
+      if (String(e).includes('Cancelled')) continue
+      fails++; log('Live frame: ' + e)
+      await new Promise(r => setTimeout(r, 300))
+    }
+    if (fails > 60) { liveOn = false; shootStatus('Камера перестала отдавать кадры.'); break }
+  }
+  liveLoopRunning = false
+}
+function markFocus(nx: number, ny: number, cls = '') {
+  const m = $('pvFocus')
+  m.style.left = `${pv.offsetLeft + nx * pv.clientWidth}px`
+  m.style.top = `${pv.offsetTop + ny * pv.clientHeight}px`
+  m.className = 'fmark' + (cls ? ' ' + cls : '')
+}
+async function shootTap(e: PointerEvent) {
+  const mode = $<HTMLSelectElement>('shTouch').value
+  if (mode === 'off' || !cam.connected) return
+  const r = pv.getBoundingClientRect()
+  const nx = (e.clientX - r.left) / r.width, ny = (e.clientY - r.top) / r.height
+  if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return
+  markFocus(nx, ny)
+  try {
+    const res = await cam.focusAt(nx, ny)
+    markFocus(nx, ny, res === 'nofocus' ? 'bad' : 'ok')
+    if (res === 'nopoint') shootStatus('Камера не приняла точку фокуса — сфокусировано по текущей точке. Проверьте режим фокуса (одна точка, AF-S).')
+    else if (res === 'nofocus') shootStatus('Не удалось навести фокус в этой точке.')
+    else shootStatus()
+    if (mode === 'afshot' && res !== 'nofocus') await doShot()
+  } catch (err) { log('Focus: ' + err); markFocus(nx, ny, 'bad') }
+}
+async function doShot() {
+  if (!cam.connected) return
+  $<HTMLButtonElement>('shShot').disabled = true
+  shootStatus('Съёмка…')
+  try {
+    const r = await cam.capture()
+    if (!r.ok) {
+      shootStatus(r.error === 'nofocus' ? 'Камера не смогла сфокусироваться — снимок не сделан.' : 'Камера не сделала снимок: ' + r.error)
+      if (r.error !== 'nofocus') info('Снимок не сделан', `<p>${esc(r.error ?? '')}</p><p>Проверьте режим USB TETHER SHOOTING AUTO и что на карте есть место.</p>`)
+    } else if (r.jpeg) {
+      lastShot = { jpeg: r.jpeg, name: r.files.find(f => /\.jpe?g$/i.test(f)) ?? 'MyFuji.jpg' }
+      if (shotUrl) URL.revokeObjectURL(shotUrl)
+      shotUrl = URL.createObjectURL(new Blob([r.jpeg as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }))
+      $<HTMLImageElement>('shImg').src = shotUrl
+      $('shFile').textContent = r.files.join(', ') + ' — сохранено на карте камеры'
+      $('shLast').classList.remove('hid')
+      shootStatus()
+    } else {
+      $('shFile').textContent = r.files.length ? r.files.join(', ') + ' — на карте камеры (только RAW, превью нет)' : 'Снимок сделан'
+      $('shLast').classList.toggle('hid', !lastShot)
+      shootStatus(r.files.length ? 'Снимок сделан: ' + r.files.join(', ') : 'Снимок сделан.')
+    }
+  } catch (err) { log('Capture: ' + err); shootStatus('Ошибка съёмки: ' + err) }
+  finally { $<HTMLButtonElement>('shShot').disabled = !cam.connected }
+}
+$('shLive').onclick = () => void liveToggle(!liveOn)
+$('shShot').onclick = () => void doShot()
+$('shSave').onclick = () => { if (lastShot) saveBinary(lastShot.name, lastShot.jpeg, 'image/jpeg') }
+$('shView').onclick = () => { if (shotUrl) info(lastShot?.name ?? 'Снимок', `<img src="${shotUrl}" alt="" style="width:100%;border-radius:6px">`) }
+function saveBinary(name: string, data: Uint8Array, mime: string) {
+  if (saveBytes(name, data, mime)) { info('Файл сохранён', `<p>${esc(name)} — в папке «Загрузки» (Download/MyFuji).</p>`); return }
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: mime }))
+  a.download = name; document.body.appendChild(a); a.click(); a.remove()
 }
 
 // ---------- библиотека LUT ----------

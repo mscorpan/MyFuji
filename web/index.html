@@ -65,6 +65,8 @@ header button{min-height:34px}
 .pv{position:relative;flex:1;min-height:200px;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:ew-resize}
 .pv canvas{max-width:100%;max-height:100%;display:block;border-radius:4px}
 .pv .tag{position:absolute;top:10px;padding:3px 9px;border-radius:6px;background:rgb(0 0 0 / .55);color:#fff;font-size:12px;pointer-events:none}
+.pv .fmark{position:absolute;width:64px;height:48px;margin:-24px 0 0 -32px;border:2px solid #fff;border-radius:4px;box-shadow:0 0 0 1px rgb(0 0 0 / .5);pointer-events:none}.pv .fmark.ok{border-color:#3ecf6e}.pv .fmark.bad{border-color:var(--rec)}
+.pv.shoot{cursor:crosshair}
 .pv .tl{left:10px}.pv .tr{right:10px}
 .pv .bar{position:absolute;width:2px;background:#fff;box-shadow:0 0 0 1px rgb(0 0 0 / .35);pointer-events:none}
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -78,8 +80,9 @@ header button{min-height:34px}
     <canvas id="pv" width="1200" height="800"></canvas>
     <span class="tag tl" id="pvTagL">До</span><span class="tag tr" id="pvTagR">После</span>
     <div class="bar" id="pvBar"></div>
+    <div class="fmark hid" id="pvFocus"></div>
   </div>
-  <div class="tools">
+  <div class="tools" id="pvTools">
     <input type="range" id="pvSplit" min="0" max="100" value="50" aria-label="Шторка до / после">
     <button id="pvPhoto">Фото для пресета</button>
     <button id="pvAll" class="hid">Для всех пресетов</button>
@@ -96,7 +99,7 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
 .histo{padding:14px 16px 10px;border-bottom:1px solid var(--line)}
 .histo canvas{width:100%;height:64px;display:block}
 .tabs{display:flex;border-bottom:1px solid var(--line)}
-.tabs button{flex:1;border:0;border-radius:0;background:none;min-height:44px;color:var(--mute);font-weight:500;border-bottom:2px solid transparent}
+.tabs button{flex:1 1 auto;padding:0 6px;white-space:nowrap;font-size:13px;border:0;border-radius:0;background:none;min-height:44px;color:var(--mute);font-weight:500;border-bottom:2px solid transparent}
 .tabs button.on{color:var(--ink);border-bottom-color:var(--hi)}
 .pane{flex:1;overflow:auto;padding:14px 16px 24px}
 .cur{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px}
@@ -112,6 +115,7 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
   <div class="histo"><canvas id="hist" width="320" height="64" aria-label="Гистограмма"></canvas></div>
   <div class="cur"><b id="curName"></b><span class="mute" id="curSub"></span></div>
   <div class="tabs" role="tablist">
+    <button data-tab="shoot">Съёмка</button>
     <button data-tab="presets" class="on">Пресеты</button>
     <button data-tab="edit">Настройки</button>
     <button data-tab="lut">LUT</button>
@@ -133,6 +137,25 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .row>button{flex:1 1 auto;min-height:36px;font-size:13px}
 </style>
+  <div class="pane hid" id="pane-shoot">
+    <p id="shStatus" style="margin:0 0 4px;font-size:14px"></p>
+    <div class="row" style="margin-top:8px">
+      <button id="shLive">Включить живой вид</button>
+    </div>
+    <div class="row">
+      <button id="shShot" class="rec">Снять</button>
+    </div>
+    <div class="fl" style="margin-top:14px">Касание по кадру
+      <select id="shTouch"><option value="af">Фокус в точке</option><option value="afshot">Фокус и снимок</option><option value="off">Ничего не делать</option></select>
+    </div>
+    <div id="shLast" class="hid" style="margin-top:6px">
+      <img id="shImg" alt="" style="width:100%;border-radius:6px;display:block">
+      <p class="mute" id="shFile" style="font-size:12px;margin:6px 0 0"></p>
+      <div class="row"><button id="shSave">Сохранить снимок</button><button id="shView">Показать крупно</button></div>
+    </div>
+    <p class="mute" style="font-size:12px;margin:14px 0 0">Для живого вида и спуска затвора в камере: Настройка → Настройка подключения → Настройка соединения USB → <b>USB TETHER SHOOTING AUTO</b> (съёмка с привязкой). Для записи пресетов — обратно на USB RAW CONV./BACKUP RESTORE. Касание по кадру переносит точку фокуса туда, где вы нажали. Снимки сохраняются и на карту камеры. Wi-Fi пока не поддерживается.</p>
+  </div>
+
   <div class="pane" id="pane-presets">
     <div class="grid2" id="presetList"></div>
     <div class="row">

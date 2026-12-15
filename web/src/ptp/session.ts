@@ -91,6 +91,8 @@ export class FujiCamera {
   modelName = ''
   /** Supported device property IDs from PTP DeviceInfo */
   supportedProperties: Set<number> = new Set()
+  /** Supported PTP operations from DeviceInfo */
+  supportedOps: Set<number> = new Set()
   /** Base profile from the camera (cached after first RAF upload) */
   baseProfile: Uint8Array | null = null
   /** Whether a RAF is currently loaded in camera memory */
@@ -168,6 +170,7 @@ export class FujiCamera {
       const info = await this.getDeviceInfo()
       this.modelName = info.model
       this.supportedProperties = new Set(info.properties)
+      this.supportedOps = new Set(info.operations)
     } catch {
       // Non-fatal — fall back to USB product name
       this.modelName = this.transport.device?.productName ?? 'Unknown camera'
@@ -185,6 +188,8 @@ export class FujiCamera {
   /** Disconnect (close session + release USB). Cancels all pending queue items. */
   async disconnect(): Promise<void> {
     this.clearQueue()
+    if (this.liveTid && this.sessionOpen) await this.stopLiveNow()
+    this.liveTid = 0; this.fpRange = null
     if (this.sessionOpen) {
       await this.closeSession()
     }
@@ -392,6 +397,179 @@ export class FujiCamera {
 
       this.log(`Slot ${slot}: wrote ${written.size}, unchanged ${unchanged.size}, of ${settings.length} properties`)
       return { ok: true, warnings }
+    })
+  }
+
+
+  // ==========================================================================
+  // Tethered shooting (camera in USB TETHER SHOOTING AUTO): live view, touch AF, capture.
+  // Protocol as used by libgphoto2 for Fujifilm: InitiateOpenCapture starts live view,
+  // frames are object 0x80000001; D208 + InitiateCapture drive AF and release; D209 = AF status.
+  // ==========================================================================
+
+  private liveTid = 0
+  private fpRange: { min: number[]; max: number[] } | null = null
+  get inLive(): boolean { return this.liveTid !== 0 }
+  get canTether(): boolean { return this.supportedOps.has(0x101C) || this.supportedOps.has(0x100E) }
+
+  private sleep(ms: number) { return new Promise(r => setTimeout(r, ms)) }
+
+  private async startLiveNow(): Promise<string | null> {
+    if (this.liveTid) return null
+    if (this.supportedProperties.has(0xD207)) await this.writePropU16(0xD207, 2).catch(() => false)
+    let code = 0
+    for (let i = 0; i < 5; i++) {
+      code = (await this.transport.sendCommand(0x101C, [0, 0])).code
+      if (code === PTPResp.OK) { this.liveTid = this.transport.lastTransactionId; return null }
+      await this.sleep(150)
+    }
+    return respName(code)
+  }
+  private async stopLiveNow(): Promise<void> {
+    if (!this.liveTid) return
+    const tid = this.liveTid; this.liveTid = 0
+    try { await this.transport.sendCommand(0x1018, [tid]) } catch { /* ignore */ }
+  }
+
+  /** Start live view. Returns null on success or the camera's refusal reason. */
+  liveStart(): Promise<string | null> { return this.enqueue('default', () => this.startLiveNow()) }
+  liveStop(): Promise<void> { return this.enqueue('default', () => this.stopLiveNow()) }
+
+  /** One live view JPEG, or null if the camera has no new frame yet. */
+  liveFrame(): Promise<Uint8Array | null> {
+    return this.enqueue('render', async () => {
+      if (!this.liveTid) return null
+      const H = 0x80000001
+      let ok = false
+      for (let i = 0; i < 20; i++) {
+        const r = await this.transport.sendCommand(PTPOp.GetObjectInfo, [H])
+        if (r.code === PTPResp.OK) { ok = true; break }
+        if (r.code !== PTPResp.InvalidObjectHandle && r.code !== 0x2019) return null
+        await this.sleep(10)
+      }
+      if (!ok) return null
+      const g = await this.transport.sendCommand(PTPOp.GetObject, [H], 10_000)
+      try { await this.transport.sendCommand(PTPOp.DeleteObject, [H, 0]) } catch { /* ignore */ }
+      return g.code === PTPResp.OK && g.data.length > 100 ? g.data : null
+    })
+  }
+
+  private async afStatusWait(ms: number): Promise<number> {
+    const t0 = Date.now()
+    let v = 1
+    while (Date.now() - t0 < ms) {
+      const p = await this.readProp(0xD209)
+      v = typeof p?.value === 'number' ? p.value & 0xFFFF : 0
+      if (v !== 1) return v
+      await this.sleep(60)
+    }
+    return v
+  }
+
+  private async focusRange(): Promise<{ min: number[]; max: number[] } | null> {
+    if (this.fpRange) return this.fpRange
+    try {
+      const { code, data } = await this.transport.sendCommand(PTPOp.GetDevicePropDesc, [0xD347])
+      if (code !== PTPResp.OK) return null
+      const r = new PTPReader(data)
+      r.u16(); const type = r.u16(); r.u8()
+      if (type !== 0xFFFF) return null
+      r.str(); r.str()
+      const form = r.u8()
+      if (form !== 1) return null
+      const num = (x: string) => x.split(',').map(Number)
+      this.fpRange = { min: num(r.str()), max: num(r.str()) }
+      this.log(`Focus point range ${this.fpRange.min} … ${this.fpRange.max}`)
+      return this.fpRange
+    } catch { return null }
+  }
+
+  /**
+   * Move the focus point to a place on the frame (0..1 from the left / top) and focus there.
+   * Returns 'ok' | 'nofocus' | 'nopoint' (camera refused the point; AF still ran on the current one).
+   */
+  focusAt(nx: number, ny: number): Promise<'ok' | 'nofocus' | 'nopoint'> {
+    return this.enqueue('default', async () => {
+      let moved = false
+      const rg = await this.focusRange()
+      if (rg) {
+        const cur = await this.readProp(0xD347)
+        const size = typeof cur?.value === 'string' ? Number(cur.value.split(',')[2]) || rg.min[2] || 1 : rg.min[2] || 1
+        const x = Math.round(rg.min[0] + nx * (rg.max[0] - rg.min[0]))
+        const y = Math.round(rg.min[1] + ny * (rg.max[1] - rg.min[1]))
+        const v = `${x},${y},${size}`
+        moved = await this.writePropString(0xD347, v).catch(() => false)
+        if (!moved) moved = await this.writePropString(0xD395, v).catch(() => false)
+        this.log(`Focus point ${v}: ${moved ? 'ok' : 'refused'}`)
+      }
+      if (this.supportedProperties.has(0xD207)) await this.writePropU16(0xD207, 2).catch(() => false)
+      await this.writePropU16(0xD208, 0x0200)
+      await this.transport.sendCommand(0x100E, [0, 0])
+      const st = await this.afStatusWait(4000)
+      // release the half-press so live view keeps running
+      await this.writePropU16(0xD208, 0x0004).catch(() => false)
+      await this.transport.sendCommand(0x100E, [0, 0]).catch(() => null)
+      if (!moved && rg) return 'nopoint'
+      return st === 3 ? 'nofocus' : 'ok'
+    })
+  }
+
+  private async handles(): Promise<number[]> {
+    const { code, data } = await this.transport.sendCommand(PTPOp.GetObjectHandles, [0xFFFFFFFF, 0, 0])
+    if (code !== PTPResp.OK) return []
+    return new PTPReader(data).u32array()
+  }
+
+  /**
+   * Focus and take a picture. Returns the JPEG if the camera produced one
+   * (RAF-only shots stay on the card), plus the file names created.
+   */
+  capture(): Promise<{ ok: boolean; jpeg?: Uint8Array; files: string[]; error?: string }> {
+    return this.enqueue('default', async () => {
+      const wasLive = !!this.liveTid
+      await this.stopLiveNow()
+      if (this.supportedProperties.has(0xD207)) await this.writePropU16(0xD207, 2).catch(() => false)
+      const before = new Set(await this.handles())
+      await this.writePropU16(0xD208, 0x0200)
+      await this.transport.sendCommand(0x100E, [0, 0])
+      const st = await this.afStatusWait(5000)
+      if (st === 3) {
+        await this.writePropU16(0xD208, 0x0004).catch(() => false)
+        await this.transport.sendCommand(0x100E, [0, 0]).catch(() => null)
+        if (wasLive) await this.startLiveNow()
+        return { ok: false, files: [], error: 'nofocus' }
+      }
+      await this.writePropU16(0xD208, 0x0304)
+      const rel = await this.transport.sendCommand(0x100E, [0, 0])
+      if (rel.code !== PTPResp.OK) {
+        if (wasLive) await this.startLiveNow()
+        return { ok: false, files: [], error: respName(rel.code) }
+      }
+      const files: string[] = []
+      let jpeg: Uint8Array | undefined
+      const t0 = Date.now()
+      let fresh: number[] = []
+      while (Date.now() - t0 < 15000) {
+        await this.sleep(300)
+        await this.readProp(0xD212)   // drains Fuji events
+        fresh = (await this.handles()).filter(h => !before.has(h))
+        if (fresh.length) { await this.sleep(400); fresh = (await this.handles()).filter(h => !before.has(h)); break }
+      }
+      for (const h of fresh) {
+        const oi = await this.transport.sendCommand(PTPOp.GetObjectInfo, [h])
+        if (oi.code !== PTPResp.OK) continue
+        const r = new PTPReader(oi.data)
+        r.u32(); const fmt = r.u16(); r.u16(); r.u32(); r.u16(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u16(); r.u32(); r.u32()
+        const name = r.str()
+        if (fmt === 0x3001) continue
+        files.push(name)
+        if (fmt === 0x3801 && !jpeg) {
+          const g = await this.transport.sendCommand(PTPOp.GetObject, [h], 60_000)
+          if (g.code === PTPResp.OK) jpeg = g.data
+        }
+      }
+      if (wasLive) await this.startLiveNow()
+      return { ok: true, jpeg, files }
     })
   }
 
