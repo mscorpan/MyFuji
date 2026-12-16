@@ -34,22 +34,28 @@ const V = (o: Partial<PresetUIValues>): PresetUIValues => ({ ...PRESET_DEFAULTS,
 
 // DR: 0 = AUTO (остаётся значение камеры), 1/2/3 = DR100/200/400
 const DEFAULTS: Preset[] = [
-  { id: 'c1', name: 'GENERAL', slot: 1, note: '16-55: f/5.6 (в помещении f/4) · 75: f/4 · ISO AUTO1 (макс. 6400, выдержка AUTO) · AF-C Широкая/Слежение',
-    values: V({ filmSimulation: FilmSim.Provia, whiteBalance: WBMode.Auto, color: 1, colorChrome: 1, colorChromeFxBlue: 1 }) },
-  { id: 'c2', name: 'PORTRET', slot: 2, note: '75: f/2 (f/1.2–1.4 — макс. размытие) · 16-55: 55 мм f/2.8 · ISO AUTO2 (макс. 12800, 1/250)',
-    values: V({ filmSimulation: FilmSim.Astia, whiteBalance: WBMode.Auto, highlightTone: -1, shadowTone: -1, sharpness: -1 }) },
-  { id: 'c3', name: 'SEARA', slot: 3, note: 'Вечер, помещение. 16-55: f/2.8 · 75: f/1.4 · ISO AUTO2 (макс. 12800, 1/250)',
-    values: V({ filmSimulation: FilmSim.ClassicNeg, whiteBalance: WBMode.AmbiencePriority, highlightTone: -1, color: -1, noiseReduction: -1, grainEffect: GrainEffect.WeakSmall, colorChrome: 1 }) },
-  { id: 'c4', name: 'COPII MISCARE', slot: 4, note: 'Дети, движение. 16-55: f/4 · 75: f/2.8 · ISO AUTO3 (макс. 12800, 1/500) · серия CL',
-    values: V({ filmSimulation: FilmSim.Provia, whiteBalance: WBMode.Auto, color: 1, colorChrome: 1, colorChromeFxBlue: 1 }) },
-  { id: 'c5', name: 'PEISAJ VIVID', slot: 5, note: 'Пейзаж. f/8 (16-55 на 16–23 мм) · ISO AUTO1 · AF-S точка · штатив: стабилизация ВЫКЛ., ЭЛ. затвор, таймер 2 с',
-    values: V({ filmSimulation: FilmSim.Velvia, dynamicRange: 2, whiteBalance: WBMode.Daylight, highlightTone: -1, color: 3, sharpness: 2, noiseReduction: -4, clarity: 2, colorChrome: 2, colorChromeFxBlue: 2 }) },
-  { id: 'c6', name: 'ALB NEGRU', slot: 6, note: 'Ч/б. 75: f/1.4 · 16-55: f/2.8 · ISO AUTO2',
-    values: V({ filmSimulation: FilmSim.Acros, whiteBalance: WBMode.Auto, shadowTone: 1, noiseReduction: -2, grainEffect: GrainEffect.WeakSmall, colorChrome: 2 }) },
+  { id: 'c1', name: 'ZI PEISAJ', slot: 1, note: '16-55 · день, путешествия, пейзаж. f/5.6–8 · ISO AUTO1 (125–6400, выдержка AUTO) · AF-S, область «Широкая/Слежение», лица ВЫКЛ. · DR100 — ISO 125',
+    values: V({ filmSimulation: FilmSim.Provia, dynamicRange: 1, whiteBalance: WBMode.Auto, highlightTone: -1, color: 1, sharpness: 1, noiseReduction: -2, colorChrome: 1, colorChromeFxBlue: 1 }) },
+  { id: 'c2', name: 'SEARA INDOOR', slot: 2, note: '16-55 · вечер, помещение, слабый свет. f/2.8 · ISO AUTO1 (125–6400, выдержка AUTO) · AF-S, точка среднего размера, лица/глаза АВТО · DR AUTO',
+    values: V({ filmSimulation: FilmSim.Astia, dynamicRange: 0, whiteBalance: WBMode.AmbiencePriority, highlightTone: -1, shadowTone: -1, noiseReduction: -1, colorChrome: 1 }) },
+  { id: 'c3', name: 'MISCARE', slot: 3, note: '16-55 · движение, дети, спорт. f/4 · ISO AUTO3 (125–12800, 1/1000) · AF-C, «Зона» или «Широкая/Слежение», AF-C SET 5, лица/глаза АВТО · серия CH · DR100',
+    values: V({ filmSimulation: FilmSim.Provia, dynamicRange: 1, whiteBalance: WBMode.Auto, color: 1, sharpness: 1, noiseReduction: -1, colorChrome: 1, colorChromeFxBlue: 1 }) },
+  { id: 'c4', name: 'PORTRET ZI', slot: 4, note: '75 · портрет днём, f/1.2–1.4 · ISO AUTO2 (125–12800, 1/250) · затвор M+E (электронный до 1/32000, иначе пересвет на f/1.2) · AF-S, одна точка — самый малый размер, глаза АВТО, приоритет фокуса · DR100',
+    values: V({ filmSimulation: FilmSim.Astia, dynamicRange: 1, whiteBalance: WBMode.Auto, highlightTone: -1, shadowTone: -1, sharpness: -1, noiseReduction: -2, smoothSkin: 1 }) },
+  { id: 'c5', name: 'PORTRET SEARA', slot: 5, note: '75 · портрет вечером, в помещении, f/1.2 · ISO AUTO2 (125–12800, 1/250) · AF-S, одна точка — самый малый размер, глаза АВТО · DR AUTO',
+    values: V({ filmSimulation: FilmSim.ProNegStd, dynamicRange: 0, whiteBalance: WBMode.AmbiencePriority, highlightTone: -1, shadowTone: -1, sharpness: -1, noiseReduction: -1, smoothSkin: 1 }) },
+  { id: 'c6', name: 'EXPERIMENT 1', slot: 6, note: 'Эксперимент: тёплая «плёнка» на CLASSIC CHROME. ISO AUTO1. Меняйте свободно.',
+    values: V({ filmSimulation: FilmSim.ClassicChrome, dynamicRange: 1, whiteBalance: WBMode.Daylight, wbShiftR: 2, wbShiftB: -4, highlightTone: -1, shadowTone: 1, color: 2, noiseReduction: -4, grainEffect: GrainEffect.WeakSmall, colorChrome: 2, colorChromeFxBlue: 1 }) },
+  { id: 'c7', name: 'EXPERIMENT 2', slot: 7, note: 'Эксперимент: контрастное ч/б ACROS. ISO AUTO1. Меняйте свободно.',
+    values: V({ filmSimulation: FilmSim.Acros, dynamicRange: 1, whiteBalance: WBMode.Auto, highlightTone: 1, shadowTone: 2, sharpness: 1, noiseReduction: -2, grainEffect: GrainEffect.StrongSmall, colorChrome: 2 }) },
 ]
 
+const K_SCHEME = 'myfuji:scheme'
+const SCHEME = 2
 let lib: Preset[] = load<Preset[]>(K_LIB, [])
-if (!Array.isArray(lib) || lib.length === 0) lib = structuredClone(DEFAULTS)
+let schemeOutdated = false
+if (!Array.isArray(lib) || lib.length === 0) { lib = structuredClone(DEFAULTS); save(K_SCHEME, SCHEME) }
+else schemeOutdated = load<number>(K_SCHEME, 1) < SCHEME
 lib.forEach(p => { p.values = { ...PRESET_DEFAULTS, ...p.values }; if (/^0x[0-9a-f]*$/i.test(p.name.trim())) p.name = 'C' + p.slot })
 let selId: string = load<string>(K_SEL, lib[0].id)
 if (!lib.some(p => p.id === selId)) selId = lib[0].id
@@ -1049,5 +1055,15 @@ if (isAndroidApp || isDesktopApp) {
   }
 } else if ('serviceWorker' in navigator && location.protocol === 'https:' && !location.hostname.endsWith('claude.ai') && !location.hostname.includes('claudeusercontent')) {
   navigator.serviceWorker.register('./sw.js').catch(() => {})
+}
+if (schemeOutdated) {
+  void (async () => {
+    const ok = await ask('Новая схема пресетов', `<p>Обновить пресеты C1–C7 по новой схеме?</p><p>16-55: C1 ZI PEISAJ, C2 SEARA INDOOR, C3 MISCARE · 75: C4 PORTRET ZI, C5 PORTRET SEARA · C6–C7 эксперименты.</p><p class="mute">Стандартные пресеты прежней схемы будут заменены, ваши собственные останутся в библиотеке. В камеру ничего не записывается.</p>`, 'Обновить')
+    save(K_SCHEME, SCHEME)
+    if (!ok) return
+    lib = lib.filter(p => !/^c[1-7]$/.test(p.id))
+    lib.unshift(...structuredClone(DEFAULTS))
+    selId = lib[0].id; saveLib(); thumbSrc = null; renderList(); renderEditor(); void loadPreviewSource()
+  })()
 }
 log('Приложение готово. WebUSB: ' + (USBTransport.isSupported() ? 'доступен' : 'недоступен'))
