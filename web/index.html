@@ -176,6 +176,16 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
       <button id="btnImport">Открыть файл</button>
     </div>
     <p class="mute" style="font-size:12px;margin:12px 0 0">Пресеты здесь — библиотека приложения. В камеру попадает только то, что записано кнопкой «Записать в камеру». Номер слота (C1–C7) меняется во вкладке «Настройки». «Дублировать» создаёт копию в библиотеке, камеру не трогает.</p>
+    <details id="collBox" open style="margin-top:18px">
+      <summary style="cursor:pointer;font-weight:600;padding:6px 0">Коллекция Leica <span class="mute" style="font-weight:400">(20, в духе Leica Looks)</span></summary>
+      <div class="seg" id="collView" style="margin-top:10px"><button data-v="cam" class="on">Как в камере</button><button data-v="lut">Оригинал LUT</button></div>
+      <div class="grid2" id="collList"></div>
+      <div class="row" id="collActs">
+        <select id="collSlot" style="flex:0 0 90px"></select>
+        <button id="collAssign" class="rec" disabled>Назначить на слот</button>
+      </div>
+      <p class="mute" id="collHint" style="font-size:12px;margin:8px 0 0">Выберите стиль, чтобы увидеть его на эталонном фото. «Как в камере» — ближайший рецепт Fujifilm, который будет записан; «Оригинал LUT» — целевой вид.</p>
+    </details>
   </div>
 
 <style>

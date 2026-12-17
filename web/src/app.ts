@@ -12,6 +12,8 @@ import { encodePresetUrl } from './preset-url.ts'
 import { simulate } from './sim.ts'
 import { parseTextPreset } from './parse-text-preset.ts'
 import { applyLut, fitRecipe, type Lut } from './lut.ts'
+import { LEICA_LOOKS, leicaLut, type LeicaLook } from './leica.ts'
+import LEICA_RECIPES from './leica-recipes.json'
 import { listLuts, getLut, deleteLuts, importFiles, type LutMeta } from './lutlib.ts'
 import { MENU, type MItem } from './menu.ts'
 import { drawReference } from './refimg.ts'
@@ -132,6 +134,7 @@ function renderList() {
 }
 let ready = false
 function renderCur() {
+  if (collSel) { $('curName').textContent = collSel.name; $('curSub').textContent = `Коллекция · ${simShort(collRecipe(collSel).values.filmSimulation)}`; return }
   const p = cur()
   $('curName').textContent = p.name || '—'
   $('curSub').textContent = `C${p.slot} · ${simShort(p.values.filmSimulation)}`
@@ -156,6 +159,7 @@ function fitData0(): ImageData {
   return fitData(c, c.width, c.height, 300)
 }
 async function drawThumbs(only?: string) {
+  if (!only && ready) void drawCollThumbs()
   for (const p of lib) {
     if (only && p.id !== only) continue
     const cv = document.querySelector<HTMLCanvasElement>(`canvas[data-th="${p.id}"]`)
@@ -170,6 +174,7 @@ const scheduleThumb = () => { clearTimeout(thumbTimer); thumbTimer = window.setT
 $('presetList').addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')
   if (!b) return
+  collSel = null; document.querySelectorAll('#collList .card').forEach(x => x.classList.remove('on')); $<HTMLButtonElement>('collAssign').disabled = true
   selId = b.dataset.id!; saveLib(); renderList(); renderEditor(); void loadPreviewSource()
 })
 
@@ -350,6 +355,8 @@ let exactMode = false
 let afterData: ImageData | null = null
 let lutMetas: LutMeta[] = []
 let shootMode = false
+let collSel: LeicaLook | null = null
+let collView: 'cam' | 'lut' = 'cam'
 let liveOn = false
 let lutSelId: string | null = null
 let lutShown: Lut | null = null           // LUT, показанный на большом фото (вкладка LUT)
@@ -376,7 +383,7 @@ function note() {
 
 async function loadPreviewSource() {
   if (exactMode) { schedulePreview(); return }
-  const ref = await getRef(selId)
+  const ref = await getRef(collSel ? '__global__' : selId)
   const blob = ref.blob
   srcOwn = ref.own
   if (blob) {
@@ -394,8 +401,14 @@ function schedulePreview() {
 
 function renderPreview() {
   if (exactMode || !srcData) return
-  afterData = lutShown ? applyLut(srcData, lutShown) : simulate(srcData, cur().values)
-  $('pvTagR').textContent = lutShown ? 'LUT' : 'После (прибл.)'
+  if (collSel && !lutShown) {
+    const r = collRecipe(collSel)
+    afterData = collView === 'lut' ? applyLut(srcData, leicaLut(collSel.key)) : simulate(srcData, r.values)
+    $('pvTagR').textContent = collView === 'lut' ? `${collSel.name} · LUT` : `${collSel.name} · камера ~${r.score}%`
+  } else {
+    afterData = lutShown ? applyLut(srcData, lutShown) : simulate(srcData, cur().values)
+    $('pvTagR').textContent = lutShown ? 'LUT' : 'После (прибл.)'
+  }
   if (pv.width !== srcData.width || pv.height !== srcData.height) { pv.width = srcData.width; pv.height = srcData.height }
   composite()
 }
@@ -847,6 +860,61 @@ function saveBinary(name: string, data: Uint8Array, mime: string) {
   a.download = name; document.body.appendChild(a); a.click(); a.remove()
 }
 
+
+// ---------- коллекция Leica ----------
+type CollRecipe = { values: PresetUIValues; score: number }
+function collRecipe(l: LeicaLook): CollRecipe {
+  const r = (LEICA_RECIPES as Record<string, CollRecipe>)[l.key]
+  return { values: { ...PRESET_DEFAULTS, ...r.values }, score: r.score }
+}
+function renderColl() {
+  $('collList').innerHTML = LEICA_LOOKS.map(l => `<button class="card${collSel?.key === l.key ? ' on' : ''}" data-coll="${l.key}" title="${esc(l.desc)}"><canvas width="300" height="200" data-ct="${l.key}"></canvas><span class="n">${esc(l.name.replace('LEICA_', ''))}<i>~${collRecipe(l).score}%</i></span><span class="d">${esc(l.desc)}</span></button>`).join('')
+  $('collSlot').innerHTML = [1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}"${n === 6 ? ' selected' : ''}>C${n}</option>`).join('')
+  void drawCollThumbs()
+}
+async function drawCollThumbs() {
+  const src = await thumbFor('__global__')
+  for (const l of LEICA_LOOKS) {
+    const cv = document.querySelector<HTMLCanvasElement>(`canvas[data-ct="${l.key}"]`); if (!cv) continue
+    cv.width = src.width; cv.height = src.height
+    cv.getContext('2d')!.putImageData(collView === 'lut' ? applyLut(src, leicaLut(l.key)) : simulate(src, collRecipe(l).values), 0, 0)
+    await new Promise(r => setTimeout(r, 0))
+  }
+}
+$('collList').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-coll]'); if (!b) return
+  collSel = LEICA_LOOKS.find(l => l.key === b.dataset.coll) ?? null
+  document.querySelectorAll('#collList .card').forEach(x => x.classList.toggle('on', x === b))
+  document.querySelectorAll('#presetList .card').forEach(x => x.classList.remove('on'))
+  $<HTMLButtonElement>('collAssign').disabled = !collSel
+  if (collSel) $('collHint').textContent = `${collSel.desc}. Сходство рецепта Fujifilm с оригиналом ~${collRecipe(collSel).score}%.`
+  exactMode = false; renderCur(); void loadPreviewSource()
+})
+$('collView').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (!b) return
+  collView = b.dataset.v as 'cam' | 'lut'
+  $('collView').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b))
+  void drawCollThumbs(); renderPreview()
+})
+$('collAssign').onclick = async () => {
+  if (!collSel) return
+  const slot = Number($<HTMLSelectElement>('collSlot').value)
+  const r = collRecipe(collSel)
+  const np: Preset = { id: uid(), name: cleanName(collSel.name), slot, note: `${collSel.desc}. В духе Leica Looks, сходство ~${r.score}%.`, values: structuredClone(r.values) }
+  const same = lib.filter(p => p.slot === slot)
+  if (same.length) {
+    const how = await modal(`Слот C${slot} занят`, `<p>На C${slot} в библиотеке: ${same.map(p => '«' + esc(p.name) + '»').join(', ')}.</p><p>Заменить или добавить «${esc(np.name)}» рядом?</p>`,
+      [{ label: 'Отмена', value: '' }, { label: 'Добавить рядом', value: 'add' }, { label: 'Заменить', primary: true, value: 'rep' }])
+    if (!how) return
+    if (how === 'rep') lib = lib.filter(p => p.slot !== slot)
+  }
+  lib.push(np); selId = np.id; collSel = null
+  document.querySelectorAll('#collList .card').forEach(x => x.classList.remove('on'))
+  $<HTMLButtonElement>('collAssign').disabled = true
+  saveLib(); renderList(); renderEditor(); void loadPreviewSource()
+  info('Назначено', `<p>«${esc(np.name)}» назначен на C${slot} в библиотеке. Чтобы записать в камеру — красная кнопка «Записать «${esc(np.name)}» в C${slot}».</p>`)
+}
+
 // ---------- библиотека LUT ----------
 $('btnLut').onclick = () => showTab('lut')
 if (isAndroidApp) $('lutAddDir').classList.add('hid')
@@ -1038,6 +1106,7 @@ $('mWrite').onclick = async () => {
 
 // ---------- старт ----------
 ready = true
+renderColl()
 renderList(); renderEditor(); camText(); renderSlots(); setBusy(false)
 void loadPreviewSource()
 void initPhotos(() => { thumbSrc = null; void drawThumbs(); if (!exactMode) void loadPreviewSource() })
