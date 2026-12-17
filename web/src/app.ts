@@ -124,6 +124,8 @@ fillSelect('wSlot', slotOpts)
 // ---------- библиотека ----------
 
 const cur = () => lib.find(p => p.id === selId)!
+/** whose reference photo the preview uses: the collection has its own, shared by all its styles */
+const photoKey = () => (collSel ? '__coll__' : selId)
 
 function renderList() {
   $('presetList').innerHTML = [...lib].sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name)).map(p =>
@@ -372,18 +374,19 @@ function fitData(img: CanvasImageSource, w: number, h: number, maxW = 1200): Ima
 
 function note() {
   const t = exactMode ? 'Точный просмотр: снимок обработан процессором камеры с настройками пресета.'
-    : srcKind === 'photo' ? (srcOwn ? 'Фото этого пресета.' : 'Общий эталон для всех пресетов.') + ' Приблизительный просмотр: эффект поверх уже готового JPEG; точный результат — кнопка «RAF → в камере».'
+    : srcKind === 'photo' ? (srcOwn ? (collSel ? 'Фото для коллекции Leica.' : 'Фото этого пресета.') : 'Общий эталон для всех пресетов.') + ' Приблизительный просмотр: эффект поверх уже готового JPEG; точный результат — кнопка «RAF → в камере».'
       : 'Эталонный снимок. Приблизительный просмотр для сравнения пресетов; точный результат — кнопка «RAF → в камере».'
   $('pvNote').textContent = t
   $('pvTagR').textContent = exactMode ? 'Камера' : 'После (прибл.)'
   $('pvRef').classList.toggle('hid', !srcOwn && !exactMode)
-  $('pvRef').textContent = exactMode ? 'Выйти из режима камеры' : 'Убрать фото пресета'
+  $('pvRef').textContent = exactMode ? 'Выйти из режима камеры' : collSel ? 'Убрать фото коллекции' : 'Убрать фото пресета'
+  $('pvPhoto').textContent = collSel ? 'Фото для коллекции' : 'Фото для пресета'
   $('pvAll').classList.toggle('hid', !srcOwn || exactMode)
 }
 
 async function loadPreviewSource() {
   if (exactMode) { schedulePreview(); return }
-  const ref = await getRef(collSel ? '__global__' : selId)
+  const ref = await getRef(photoKey())
   const blob = ref.blob
   srcOwn = ref.own
   if (blob) {
@@ -476,19 +479,19 @@ $<HTMLInputElement>('photoIn').onchange = async e => {
     const c = document.createElement('canvas'); c.width = d.width; c.height = d.height; c.getContext('2d')!.putImageData(d, 0, 0)
     const blob: Blob = await new Promise(r => c.toBlob(b => r(b!), 'image/jpeg', 0.9))
     $('pvNote').textContent = 'Сохранение фото…'
-    await setOwn(selId, blob)
+    await setOwn(photoKey(), blob)
     thumbSrc = null; void drawThumbs()
     exactMode = false
     await loadPreviewSource()
   } catch (err) { info('Не удалось сохранить фото', `<p>${String(err).includes('no-assets') ? 'Хранилище фото недоступно в этом окне.' : 'Выберите JPEG или PNG.'}</p>`); note() }
 }
 $('pvAll').onclick = async () => {
-  await makeGlobal(selId); thumbSrc = null; void drawThumbs(); await loadPreviewSource()
+  await makeGlobal(photoKey()); thumbSrc = null; void drawThumbs(); await loadPreviewSource()
   info('Общий эталон', '<p>Это фото теперь показывается у всех пресетов, у которых нет своего фото.</p>')
 }
 $('pvRef').onclick = async () => {
   if (exactMode) { exactMode = false; await loadPreviewSource(); return }
-  await removeOwn(selId); thumbSrc = null; void drawThumbs(); await loadPreviewSource()
+  await removeOwn(photoKey()); thumbSrc = null; void drawThumbs(); await loadPreviewSource()
 }
 
 // ---------- камера ----------
@@ -873,7 +876,7 @@ function renderColl() {
   void drawCollThumbs()
 }
 async function drawCollThumbs() {
-  const src = await thumbFor('__global__')
+  const src = await thumbFor('__coll__')
   for (const l of LEICA_LOOKS) {
     const cv = document.querySelector<HTMLCanvasElement>(`canvas[data-ct="${l.key}"]`); if (!cv) continue
     cv.width = src.width; cv.height = src.height
