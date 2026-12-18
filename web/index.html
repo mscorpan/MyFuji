@@ -105,10 +105,26 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
 .cur{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px}
 .cur b{font-size:15px}
 @media(max-width:899px){
-  aside{border-left:0;border-top:1px solid var(--line)}
+  /* phone / narrow: the whole page scrolls; tabs stay fixed at the bottom */
+  body{overflow:auto}
+  .app{display:block;height:auto}
+  header{position:sticky;top:0;z-index:5;min-height:52px}
+  .work{display:block}
+  .stage{position:sticky;top:52px;z-index:4;background:var(--bg);border-bottom:1px solid var(--line)}
+  .work .stage .pv{height:36vh}
+  aside{display:block;border-left:0;border-top:1px solid var(--line);padding-bottom:64px}
   .histo{display:none}
-  .tabs{order:3;border-bottom:0;border-top:1px solid var(--line);background:var(--p1)}
-  .pane{order:2}
+  .tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;border-bottom:0;border-top:1px solid var(--line);background:var(--p1);padding-bottom:env(safe-area-inset-bottom)}
+  .pane{overflow:visible}
+}
+@media(max-width:599px){
+  header{gap:8px;padding:0 10px}
+  #camText{display:none}
+  header button{padding:0 10px;font-size:13px}
+  .work .stage .pv{height:30vh}
+  .stage{gap:6px}
+  .tools button{flex:1 1 auto}
+  #pvNote{display:none}
 }
 </style>
 <aside>
