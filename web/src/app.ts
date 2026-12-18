@@ -188,7 +188,8 @@ document.querySelector('.tabs')!.addEventListener('click', e => {
 })
 function showTab(t: string) {
   document.querySelectorAll<HTMLElement>('.tabs [data-tab]').forEach(x => x.classList.toggle('on', x.dataset.tab === t))
-  for (const n of ['shoot', 'presets', 'edit', 'lut', 'camera']) $('pane-' + n).classList.toggle('hid', n !== t)
+  for (const n of ['shoot', 'presets', 'edit', 'lut', 'camera']) { $('pane-' + n).classList.toggle('hid', n !== t); document.body.classList.toggle('t-' + n, n === t) }
+  if (matchMedia('(max-width:899px)').matches) window.scrollTo(0, 0)
   if (t === 'shoot') enterShoot(); else if (shootMode) leaveShoot()
   const wasLut = !!lutShown
   if (t === 'lut') { void lutRefresh(); if (lutSelId) void getLut(lutSelId).then(l => { lutShown = l; renderPreview() }) }
@@ -1109,6 +1110,8 @@ $('mWrite').onclick = async () => {
 
 // ---------- старт ----------
 ready = true
+document.body.classList.add('t-presets')
+$('pvToggle').onclick = () => { const m = document.body.classList.toggle('pv-min'); $('pvToggle').textContent = m ? 'Показать фото' : 'Скрыть фото' }
 renderColl()
 renderList(); renderEditor(); camText(); renderSlots(); setBusy(false)
 void loadPreviewSource()

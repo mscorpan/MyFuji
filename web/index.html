@@ -104,14 +104,26 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
 .pane{flex:1;overflow:auto;padding:14px 16px 24px}
 .cur{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px}
 .cur b{font-size:15px}
+.cur .mobonly{margin-left:auto;min-height:28px;font-size:12px;padding:0 8px}
+.mobonly{display:none}
+.cur{align-items:center}
 @media(max-width:899px){
   /* phone / narrow: the whole page scrolls; tabs stay fixed at the bottom */
   body{overflow:auto}
   .app{display:block;height:auto}
   header{position:sticky;top:0;z-index:5;min-height:52px}
   .work{display:block}
-  .stage{position:sticky;top:52px;z-index:4;background:var(--bg);border-bottom:1px solid var(--line)}
-  .work .stage .pv{height:36vh}
+  .stage{background:var(--bg);border-bottom:1px solid var(--line)}
+  body.t-presets .stage,body.t-edit .stage,body.t-lut .stage{position:sticky;top:52px;z-index:4}
+  body.t-camera .stage,body.pv-min:not(.t-shoot) .stage{display:none}
+  .work .stage .pv{height:30vh}
+  body.t-shoot .work .stage .pv{height:55vh}
+  .tools{flex-wrap:nowrap;gap:6px}
+  .tools input[type=range]{flex:1 1 80px;min-width:60px}
+  .tools button{min-height:32px;font-size:12px;padding:0 8px;white-space:nowrap}
+  #pvNote{display:none}
+  .mobonly{display:inline-flex}
+  body.t-camera .cur .mobonly,body.t-shoot .cur .mobonly{display:none}
   aside{display:block;border-left:0;border-top:1px solid var(--line);padding-bottom:64px}
   .histo{display:none}
   .tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;border-bottom:0;border-top:1px solid var(--line);background:var(--p1);padding-bottom:env(safe-area-inset-bottom)}
@@ -121,15 +133,15 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
   header{gap:8px;padding:0 10px}
   #camText{display:none}
   header button{padding:0 10px;font-size:13px}
-  .work .stage .pv{height:30vh}
-  .stage{gap:6px}
+  .work .stage .pv{height:26vh}
+  .stage{gap:6px;padding:8px}
   .tools button{flex:1 1 auto}
   #pvNote{display:none}
 }
 </style>
 <aside>
   <div class="histo"><canvas id="hist" width="320" height="64" aria-label="Гистограмма"></canvas></div>
-  <div class="cur"><b id="curName"></b><span class="mute" id="curSub"></span></div>
+  <div class="cur"><b id="curName"></b><span class="mute" id="curSub"></span><button id="pvToggle" class="mobonly">Скрыть фото</button></div>
   <div class="tabs" role="tablist">
     <button data-tab="shoot">Съёмка</button>
     <button data-tab="presets" class="on">Пресеты</button>
