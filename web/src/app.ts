@@ -422,19 +422,21 @@ function composite() {
   const W = pv.width, H = pv.height
   const sx = Math.round(W * split)
   if (exactMode && camBefore && camAfter) {
-    pctx.drawImage(camAfter, 0, 0, W, H)
-    pctx.save(); pctx.beginPath(); pctx.rect(0, 0, sx, H); pctx.clip(); pctx.drawImage(camBefore, 0, 0, W, H); pctx.restore()
+    // effect on the left of the bar: dragging right reveals more of it
+    pctx.drawImage(camBefore, 0, 0, W, H)
+    pctx.save(); pctx.beginPath(); pctx.rect(0, 0, sx, H); pctx.clip(); pctx.drawImage(camAfter, 0, 0, W, H); pctx.restore()
   } else if (srcData && afterData) {
-    pctx.putImageData(afterData, 0, 0)
-    pctx.putImageData(srcData, 0, 0, 0, 0, sx, H)
+    pctx.putImageData(srcData, 0, 0)
+    pctx.putImageData(afterData, 0, 0, 0, 0, sx, H)
   }
   const bar = $('pvBar')
   bar.style.left = `${pv.offsetLeft + split * pv.clientWidth - 1}px`
   bar.style.top = `${pv.offsetTop}px`; bar.style.height = `${pv.clientHeight}px`
   const tl = $('pvTagL'), tr = $('pvTagR')
   tl.style.top = tr.style.top = `${pv.offsetTop + 10}px`
-  tl.style.left = `${pv.offsetLeft + 10}px`
-  tr.style.right = `${box.clientWidth - pv.offsetLeft - pv.clientWidth + 10}px`
+  // «После» on the left (effect side), «До» on the right
+  tr.style.left = `${pv.offsetLeft + 10}px`; tr.style.right = 'auto'
+  tl.style.right = `${box.clientWidth - pv.offsetLeft - pv.clientWidth + 10}px`; tl.style.left = 'auto'
   drawHist()
 }
 window.addEventListener('resize', () => composite())
