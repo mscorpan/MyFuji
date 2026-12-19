@@ -16,6 +16,7 @@
 #include <objbase.h>
 #include <PortableDeviceApi.h>
 #include <PortableDevice.h>
+#include <WpdMtpExtensions.h>
 #include <wrl/client.h>
 #include <cstdio>
 #include <cstdint>
@@ -179,7 +180,7 @@ static void cmdExec(unsigned op, const std::vector<unsigned>& params, char mode,
     ULONGLONG total = 0;
     r->GetUnsignedLargeIntegerValue(WPD_PROPERTY_MTP_EXT_TRANSFER_TOTAL_DATA_SIZE, &total);
     std::vector<uint8_t> buf(CH);
-    for (;;) {
+    for (; total != 0;) {
       ULONG want = CH;
       if (total && total != (ULONGLONG)-1 && total - data.size() < want) want = (ULONG)(total - data.size());
       if (want == 0) break;
