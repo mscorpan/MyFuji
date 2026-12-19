@@ -1,0 +1,78 @@
+name: PR checks
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Type-check and build web assets
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          node --check dist/sw.js
+          mkdir -p ../android/app/src/main/assets/www
+          cp -r dist/. ../android/app/src/main/assets/www/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+          cache-read-only: true
+      - name: Compile, test and lint debug
+        run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+      - name: Check APK contents
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files"
+          grep -Fx AndroidManifest.xml "$RUNNER_TEMP/apk-files"
+          grep -Fx classes.dex "$RUNNER_TEMP/apk-files"
+          grep -Fx assets/www/index.html "$RUNNER_TEMP/apk-files"
+
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - run: Copy-Item -Recurse web/dist desktop/www
+      - run: node --check main.js
+        working-directory: desktop
+      - run: node --check preload.js
+        working-directory: desktop
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run dist
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - run: |
+          if (!(Test-Path desktop/dist/MyFuji-Setup.exe)) { throw 'Missing installer' }
