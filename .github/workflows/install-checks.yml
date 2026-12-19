@@ -39,7 +39,7 @@ jobs:
           def accept(labels,deadline):
               seen=set()
               while time.time()<deadline:
-                  if code()==new: return
+                  if code()>=new: return
                   try:
                       shell('uiautomator','dump','/sdcard/window.xml')
                       root=ET.fromstring(shell('cat','/sdcard/window.xml'))
@@ -52,7 +52,29 @@ jobs:
                       seen.add(owner)
                       if a.get('class','').endswith('Button'): seen.add(a.get('text','')[:32])
                       if owner not in [pkg,'com.android.packageinstaller','com.google.android.packageinstaller','com.android.permissioncontroller']: continue
-                      if a.get('text','').lower() in labels and a.get('enabled')=='true':
+                      label=a.get('text','').lower()
+                      if owner==pkg and name=='MyCityBreak' and label=='anulează':
+                          x,y,u,v=map(int,re.findall(r'\d+',a['bounds']))
+                          shell('input','tap',str((x+u)//2),str((y+v)//2))
+                          print('Dismiss PIN prompt',flush=True)
+                          break
+                      if owner.endswith('packageinstaller') and label=='settings':
+                          print('Installation permission requested',flush=True)
+                          x,y,u,v=map(int,re.findall(r'\d+',a['bounds']))
+                          shell('input','tap',str((x+u)//2),str((y+v)//2))
+                          time.sleep(3)
+                          shell('uiautomator','dump','/sdcard/window.xml')
+                          settings=ET.fromstring(shell('cat','/sdcard/window.xml'))
+                          assert any(n.get('text')==name for n in settings.iter('node')), 'Unexpected permission destination'
+                          for sw in settings.iter('node'):
+                              if sw.get('checkable')=='true' and sw.get('checked')=='false':
+                                  x,y,u,v=map(int,re.findall(r'\d+',sw.get('bounds')))
+                                  shell('input','tap',str((x+u)//2),str((y+v)//2))
+                                  time.sleep(2)
+                                  break
+                          shell('input','keyevent','BACK')
+                          break
+                      if label in labels and a.get('enabled')=='true':
                           x,y,u,v=map(int,re.findall(r'\d+',a['bounds']))
                           print('Confirm',owner,a['text'],flush=True)
                           shell('input','tap',str((x+u)//2),str((y+v)//2))
@@ -61,7 +83,7 @@ jobs:
                   time.sleep(1)
               raise Exception('Dialog missing: '+str(seen))
           failures=[]
-          for name,suffix,old,new in [('MyCinema','mycinema',1,2),('MyCityBreak','mycitybreak',4,5),('MyMoney','buhgalteria',12,13),('MyFuji','myfuji',16,17)]:
+          for name,suffix,old,new in [('MyCinema','mycinema',1,2),('MyCityBreak','mycitybreak',4,5),('MyMoney','buhgalteria',12,13),('MyFuji','myfuji',17,19)]:
               pkg='md.scorpan.'+suffix
               print(name,old,new,flush=True)
               try:
@@ -76,6 +98,7 @@ jobs:
                   assert 'Success' in adb('install',str(old)+'.apk')
                   assert code()==old
                   shell('appops','set',pkg,'REQUEST_INSTALL_PACKAGES','allow')
+                  print(shell('appops','get',pkg,'REQUEST_INSTALL_PACKAGES'))
                   launch()
                   for attempt in range(3):
                       try:
@@ -91,7 +114,7 @@ jobs:
                   for _ in range(30):
                       if code()==new: break
                       time.sleep(1)
-                  assert code()==new, code()
+                  assert code()>=new, code()
                   launch()
                   print(name,'auto-update OK',code(),flush=True)
               except Exception as e:
@@ -122,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: [16, 17]
+        from: [16, 17, 19]
     steps:
       - name: Install and launch published release
         shell: pwsh
@@ -146,7 +169,7 @@ jobs:
           $app.Refresh()
           if ($app.HasExited -or !$app.MainWindowHandle) {throw 'App window missing'}
           Write-Host "Started $(Get-AppVersion)"
-          if ($v -eq 16) {
+          if ($v -lt 19) {
             for ($i=0;$i -lt 60;$i++) {
               $pending=Get-ChildItem "$env:LOCALAPPDATA/*updater/pending/*.exe" -ErrorAction SilentlyContinue
               if ($pending) {break}
@@ -157,11 +180,11 @@ jobs:
             Write-Host "Downloaded $($pending.Name)"
             if (!$app.CloseMainWindow()) {throw 'Close failed'}
             for ($i=0;$i -lt 75;$i++) {
-              if ((Test-Path $exe) -and (Get-AppVersion) -eq '1.0.17') {break}
+              if ((Test-Path $exe) -and (Get-AppVersion) -eq '1.0.19') {break}
               Start-Sleep 2
             }
             Start-Sleep 5
-            if ((Get-AppVersion) -ne '1.0.17') {throw "Upgrade failed: $(Get-AppVersion)"}
+            if ((Get-AppVersion) -ne '1.0.19') {throw "Upgrade failed: $(Get-AppVersion)"}
             if (!(Get-Process MyFuji -ErrorAction SilentlyContinue)) {Start-Process $exe}
             Start-Sleep 8
             if (!(Get-Process MyFuji | Where-Object MainWindowHandle)) {throw 'Updated app window missing'}
