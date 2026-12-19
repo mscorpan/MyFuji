@@ -26,11 +26,7 @@ class Updater(private val act: MainActivity) {
         busy = true
         thread {
             try {
-                val c = URL("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest").openConnection() as HttpURLConnection
-                c.setRequestProperty("Accept", "application/vnd.github+json")
-                c.connectTimeout = 10000; c.readTimeout = 15000
-                if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode}")
-                val j = JSONObject(c.inputStream.bufferedReader().readText())
+                val j = latestRelease(BuildConfig.UPDATE_REPO)
                 val code = releaseCode(j.getString("tag_name")) ?: 0
                 val name = j.optString("name", j.getString("tag_name"))
                 val notes = j.optString("body", "").take(600)
@@ -106,4 +102,45 @@ internal fun releaseCode(tag: String): Int? {
     val digits = tag.drop(prefix.length)
     if (digits.any { it !in '0'..'9' }) return null
     return digits.toIntOrNull()?.takeIf { it > 0 }
+}
+
+internal fun needsReleasePage(status: Int): Boolean = status == 403 || status == 429
+
+internal fun redirectedTag(repo: String, location: String?): String? {
+    val prefix = "https://github.com/$repo/releases/tag/"
+    if (location == null || !location.startsWith(prefix)) return null
+    return location.removePrefix(prefix).takeIf { releaseCode(it) != null }
+}
+
+private fun latestRelease(repo: String): JSONObject {
+    val api = URL("https://api.github.com/repos/$repo/releases/latest").openConnection() as HttpURLConnection
+    try {
+        api.connectTimeout = 10000
+        api.readTimeout = 15000
+        api.setRequestProperty("Accept", "application/vnd.github+json")
+        val status = api.responseCode
+        if (status == 200) return JSONObject(api.inputStream.bufferedReader().use { it.readText() })
+        if (!needsReleasePage(status)) throw java.io.IOException("HTTP $status")
+    } finally {
+        api.disconnect()
+    }
+
+    // Public releases/latest redirects to the exact tag even when API requests are limited.
+    val page = URL("https://github.com/$repo/releases/latest").openConnection() as HttpURLConnection
+    try {
+        page.instanceFollowRedirects = false
+        page.connectTimeout = 10000
+        page.readTimeout = 15000
+        if (page.responseCode !in 301..303 && page.responseCode !in 307..308) {
+            throw java.io.IOException("HTTP ${page.responseCode}")
+        }
+        val tag = redirectedTag(repo, page.getHeaderField("Location"))
+            ?: throw java.io.IOException("Invalid release redirect")
+        val apk = repo.substringAfter('/') + ".apk"
+        val asset = JSONObject().put("name", apk)
+            .put("browser_download_url", "https://github.com/$repo/releases/download/$tag/$apk")
+        return JSONObject().put("tag_name", tag).put("assets", org.json.JSONArray().put(asset))
+    } finally {
+        page.disconnect()
+    }
 }
