@@ -4,5 +4,20 @@ self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.o
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()))
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return
-  e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(C).then(x => x.put(e.request, c)); return r }).catch(() => caches.match(e.request).then(r => r || caches.match('./index.html'))))
+  const response = fetch(e.request)
+  e.waitUntil(response.then(r => {
+    if (!r.ok || r.status === 206) return
+    const copy = r.clone()
+    return caches.open(C).then(cache => cache.put(e.request, copy))
+  }).catch(() => {}))
+  e.respondWith(response.catch(async () => {
+    const cache = await caches.open(C)
+    const hit = await cache.match(e.request)
+    if (hit) return hit
+    if (e.request.mode === 'navigate') {
+      const page = await cache.match('./index.html')
+      if (page) return page
+    }
+    return Response.error()
+  }))
 })
