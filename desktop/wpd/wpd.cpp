@@ -9,6 +9,8 @@
 //   EXEC\t<op>\t<p1,p2,..>\t<N|R|W>\t<b64> -> RES\t<code>\t<p1,p2,..>\t<b64 data or ->  | ERR\t<message>
 //        N = no data phase, R = data from camera, W = data to camera (<b64> carries it, else "-")
 //   CLOSE                                 -> OK
+#define _WIN32_WINNT 0x0A00
+#define WINVER 0x0A00
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
