@@ -729,7 +729,7 @@ $('btnWrite').onclick = async () => {
   let res: { ok: boolean; warnings: string[] }
   try { res = await cam.writePreset(slot, p.name.trim(), props) } catch (err) { res = { ok: false, warnings: [String(err)] } }
   setBusy(false); await readSlots()
-  if (res.ok) info(`Записано в C${slot}`, `<p>«${esc(p.name)}» записан и проверен.</p>${res.warnings.length ? `<p class="mute">Камера не приняла эти параметры (остальные записаны):</p><ul>${res.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}${res.warnings.some(w => w.includes('DynamicRange')) ? '<p class="mute">DR200/DR400 камера принимает только если ISO в слоте позволяет (DR200 от ISO 250, DR400 от ISO 500) и выключен D-Range Priority. Поставьте DR в самой камере или выберите DR100/AUTO.</p>' : ''}<p>В камере: диск на C${slot}, затем Q — проверить.</p>`)
+  if (res.ok) info(`Записано в C${slot}`, `<p>«${esc(p.name)}» записан и проверен.</p>${res.warnings.length ? `<p class="mute">Камера не приняла или изменила эти параметры (остальные записаны):</p><ul>${res.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}${res.warnings.some(w => w.includes('DynamicRange')) ? '<p class="mute">DR200/DR400 камера принимает только если ISO в слоте позволяет (DR200 от ISO 250, DR400 от ISO 500) и выключен D-Range Priority. Поставьте DR в самой камере или выберите DR100/AUTO.</p>' : ''}<p>В камере: диск на C${slot}, затем Q — проверить.</p>`)
   else info('Запись не удалась', `<ul>${res.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul><p>Прежние слоты сохранены в «Резервные копии».</p>`)
 }
 

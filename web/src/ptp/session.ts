@@ -445,7 +445,11 @@ export class FujiCamera {
           }
           if (!match) {
             const propName = FujiPropNames[s.id] ?? '0x' + s.id.toString(16)
-            return { ok: false, warnings: [`${propName}: verify mismatch after successful write`] }
+            // the camera accepted the write but stores another value (e.g. grain on some models):
+            // keep the rest of the preset and report what the camera kept
+            const hx = (b: Uint8Array) => Array.from(b).map(x => x.toString(16).padStart(2, '0')).join(' ')
+            warnings.push(`${propName}: камера сохранила [${hx(rb.bytes)}] вместо [${hx(s.bytes)}]`)
+            this.log(`Verify ${propName}: wrote ${hx(s.bytes)} read ${hx(rb.bytes)}`)
           }
         }
       }
