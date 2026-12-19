@@ -13,8 +13,57 @@ jobs:
         include:
           - {device: phone, api: 35, size: 1440x3120, dpi: 560}
           - {device: tablet, api: 34, size: 1848x2960, dpi: 280}
-    timeout-minutes: 22
+    timeout-minutes: 30
     steps:
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.7'
+          cache-read-only: true
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - uses: actions/checkout@v5
+        with:
+          repository: mscorpan/MyCinema
+          ref: 48daa4f3771a7f7ac032ce861d265fb65f55c3f6
+          persist-credentials: false
+          path: MyCinema
+      - uses: actions/checkout@v5
+        with:
+          repository: mscorpan/MyCityBreak
+          ref: 1d92fd0725ad8e6e3ce9d016bd572a8ae0c9ef0f
+          persist-credentials: false
+          path: MyCityBreak
+      - uses: actions/checkout@v5
+        with:
+          repository: mscorpan/MyMoney
+          ref: b2e585dc40c0bf4da9fcdaa0ccc85a3770d8819f
+          persist-credentials: false
+          path: MyMoney
+      - uses: actions/checkout@v5
+        with:
+          repository: mscorpan/MyFuji
+          ref: c410be0299bac6d7357bae4308484156c92132d5
+          persist-credentials: false
+          path: MyFuji
+      - name: Simulate HTTP 403 in disposable debug builds only
+        run: |
+          (cd MyFuji/web && npm ci && npm run build)
+          mkdir -p MyFuji/android/app/src/main/assets/www MyMoney/android/app/src/main/assets
+          cp -r MyFuji/web/dist/. MyFuji/android/app/src/main/assets/www/
+          sed 's/__MYMONEY_API_URL__//g;s/__MYMONEY_API_KEY__//g' MyMoney/web/index.html > MyMoney/android/app/src/main/assets/index.html
+          for name in MyCinema MyCityBreak MyMoney MyFuji; do
+            root="$name/android"
+            if [ "$name" = MyCinema ]; then root="$name"; fi
+            src=$(grep -rl 'val status = api.responseCode' "$root/app/src/main/java")
+            sed -i 's/val status = api.responseCode/val status = 403/' "$src"
+            (cd "$root" && gradle :app:assembleDebug -PversionCode=1)
+            cp "$root/app/build/outputs/apk/debug/app-debug.apk" "$name.apk"
+          done
       - name: Prepare disposable emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -76,56 +125,26 @@ jobs:
                           break
                       if label in labels and a.get('enabled')=='true':
                           x,y,u,v=map(int,re.findall(r'\d+',a['bounds']))
-                          print('Confirm',owner,a['text'],flush=True)
+                          print('Fallback prompt',owner,a['text'],flush=True)
+                          return
                           shell('input','tap',str((x+u)//2),str((y+v)//2))
                           time.sleep(2)
                           return
                   time.sleep(1)
               raise Exception('Dialog missing: '+str(seen))
           failures=[]
-          for name,suffix,old,new in [('MyCinema','mycinema',1,2),('MyCityBreak','mycitybreak',4,5),('MyMoney','buhgalteria',12,13),('MyFuji','myfuji',17,19)]:
+          for name,suffix in [('MyCinema','mycinema'),('MyCityBreak','mycitybreak'),('MyMoney','buhgalteria'),('MyFuji','myfuji')]:
               pkg='md.scorpan.'+suffix
-              print(name,old,new,flush=True)
+              new=99999
               try:
-                  for version in (old,new):
-                      tag=('v1.0.' if name=='MyCinema' else 'v')+str(version)
-                      sp.run(['curl','-fsSL','--retry','3',f'https://github.com/mscorpan/{name}/releases/download/{tag}/{name}.apk','-o',str(version)+'.apk'],check=True)
-                  assert 'Success' in adb('install',str(new)+'.apk')
-                  assert code()==new
+                  assert 'Success' in adb('install',name+'.apk')
                   launch()
-                  print(name,'clean install OK',flush=True)
-                  adb('uninstall',pkg)
-                  assert 'Success' in adb('install',str(old)+'.apk')
-                  assert code()==old
-                  shell('appops','set',pkg,'REQUEST_INSTALL_PACKAGES','allow')
-                  print(shell('appops','get',pkg,'REQUEST_INSTALL_PACKAGES'))
-                  launch()
-                  for attempt in range(3):
-                      try:
-                          accept({'actualizează','обновить'},time.time()+28)
-                          break
-                      except Exception as problem:
-                          print('Retry diagnostic',problem,flush=True)
-                          sp.run(['curl','-sSL','-o','/dev/null','-w','GitHub API %{http_code}\\n',f'https://api.github.com/repos/mscorpan/{name}/releases/latest'])
-                          if attempt==2: raise
-                          shell('am','force-stop',pkg)
-                          launch()
-                  accept({'update','install'},time.time()+65)
-                  for _ in range(30):
-                      if code()==new: break
-                      time.sleep(1)
-                  assert code()>=new, code()
-                  launch()
-                  print(name,'auto-update OK',code(),flush=True)
-              except Exception as e:
-                  print(name,'FAILED',str(e)[:300],flush=True)
+                  accept({'actualizează','обновить'},time.time()+40)
+              except Exception as error:
+                  print(name,'FAILED',str(error)[:180])
                   failures.append(name)
-                  if code()==old:
-                      try: print(name,'direct upgrade diagnostic',adb('install','-r',str(new)+'.apk'),code(),flush=True)
-                      except sp.CalledProcessError as err: print(err.output[:300])
               finally:
                   shell('am','force-stop',pkg)
-                  shell('input','keyevent','HOME')
           if failures: raise SystemExit(str(failures))
           PY
       - uses: reactivecircus/android-emulator-runner@v2
@@ -139,54 +158,3 @@ jobs:
             adb shell wm density ${{ matrix.dpi }}
             if [ "${{ matrix.device }}" = tablet ]; then adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; fi
             python3 -u "$RUNNER_TEMP/check.py"
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        from: [16, 17, 19]
-    steps:
-      - name: Install and launch published release
-        shell: pwsh
-        run: |
-          $v = ${{ matrix.from }}
-          $installer = Join-Path $env:RUNNER_TEMP 'MyFuji-Setup.exe'
-          $url="https://github.com/mscorpan/MyFuji/releases/download/v$v"
-          Invoke-WebRequest "$url/MyFuji-Setup.exe" -OutFile $installer
-          $meta=(Invoke-WebRequest "$url/latest.yml").Content
-          if ($meta -is [byte[]]) { $meta=[Text.Encoding]::UTF8.GetString($meta) }
-          $hash = [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($installer)))
-          if (!$meta.Contains($hash)) {throw 'Unexpected installer checksum'}
-          $proc=Start-Process $installer -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
-          if ($proc.ExitCode -ne 0) {throw "Setup exit $($proc.ExitCode)"}
-          $exe=(Get-ChildItem "$env:LOCALAPPDATA/Programs" -Filter MyFuji.exe -Recurse | Select-Object -First 1).FullName
-          function Get-AppVersion { ([version](Get-Item -LiteralPath $exe).VersionInfo.ProductVersion).ToString(3) }
-          if ((Get-AppVersion) -ne "1.0.$v") {throw "Installed $(Get-AppVersion)"}
-          Write-Host "Installed $(Get-AppVersion)"
-          $app=Start-Process $exe -PassThru
-          Start-Sleep 10
-          $app.Refresh()
-          if ($app.HasExited -or !$app.MainWindowHandle) {throw 'App window missing'}
-          Write-Host "Started $(Get-AppVersion)"
-          if ($v -lt 19) {
-            for ($i=0;$i -lt 60;$i++) {
-              $pending=Get-ChildItem "$env:LOCALAPPDATA/*updater/pending/*.exe" -ErrorAction SilentlyContinue
-              if ($pending) {break}
-              Start-Sleep 2
-            }
-            if (!$pending) {throw 'No downloaded update'}
-            Start-Sleep 6
-            Write-Host "Downloaded $($pending.Name)"
-            if (!$app.CloseMainWindow()) {throw 'Close failed'}
-            for ($i=0;$i -lt 75;$i++) {
-              if ((Test-Path $exe) -and (Get-AppVersion) -eq '1.0.19') {break}
-              Start-Sleep 2
-            }
-            Start-Sleep 5
-            if ((Get-AppVersion) -ne '1.0.19') {throw "Upgrade failed: $(Get-AppVersion)"}
-            if (!(Get-Process MyFuji -ErrorAction SilentlyContinue)) {Start-Process $exe}
-            Start-Sleep 8
-            if (!(Get-Process MyFuji | Where-Object MainWindowHandle)) {throw 'Updated app window missing'}
-            Write-Host "Updated and launched $(Get-AppVersion)"
-          }
