@@ -564,7 +564,8 @@ $('btnConnect').onclick = async () => {
       <p>Камеру подключайте в одной из этих версий:</p>
       <ul><li><b>Windows:</b> <a href="https://github.com/mscorpan/MyFuji/releases/latest/download/MyFuji-Setup.exe" target="_blank" rel="noopener">MyFuji для Windows</a> — USB и Wi-Fi.</li>
       <li><b>Chrome на ПК:</b> <a href="https://mscorpan.github.io/MyFuji/" target="_blank" rel="noopener">mscorpan.github.io/MyFuji</a> — USB.</li>
-      <li><b>Android:</b> <a href="https://github.com/mscorpan/MyFuji/releases/latest/download/MyFuji.apk" target="_blank" rel="noopener">MyFuji.apk</a> — USB и Wi-Fi.</li></ul>`)
+      <li><b>Android:</b> <a href="https://github.com/mscorpan/MyFuji/releases/latest/download/MyFuji.apk" target="_blank" rel="noopener">MyFuji.apk</a> — USB и Wi-Fi.</li></ul>
+      <p class="mute" style="font-size:12px">${esc(`${/Electron\/[\d.]+/.exec(navigator.userAgent)?.[0] ?? 'браузер'} · ${location.protocol}//${location.host} · secure=${isSecureContext} · MyFuji${window.MyFujiApp ? ' / ' + window.MyFujiApp.version() : ''}`)}</p>`)
     return
   }
   setBusy(true, 'Подключение…')
@@ -573,7 +574,7 @@ $('btnConnect').onclick = async () => {
   camText(); setBusy(false)
   if (!r.ok) {
     const map: Record<string, string> = {
-      security: 'Браузер заблокировал USB в этом окне. Откройте приложение прямо в Chrome или используйте FilmKit.',
+      security: /Windows/.test(navigator.userAgent) ? 'Windows не отдаёт камеру: её занимает системный драйвер (камера видна в Проводнике как устройство). Пока подключайтесь по Wi-Fi или через планшет; решение для USB на Windows готовится.' : 'Браузер заблокировал USB в этом окне. Откройте приложение прямо в Chrome.',
       'interface-busy': 'Камера занята другой программой (X Acquire, X RAW STUDIO, Fuji X Weekly). Закройте её и переподключите кабель.',
     }
     if (r.error === 'cancelled') {
