@@ -159,12 +159,24 @@ function wpdStart() {
   wpdProc.on('exit', fail); wpdProc.on('error', fail)
 }
 // one request at a time; collects lines until the reply is complete
-function wpdRequest(line, multi) {
+function wpdRequest(line, multi, timeoutMs = 20000) {
   const run = () => new Promise(res => {
     wpdStart()
     const lines = []
+    let done = false
+    // a stuck driver call must not freeze the app: restart the helper and report
+    const t = setTimeout(() => {
+      if (done) return
+      done = true
+      const i = wpdWaiters.indexOf(onLine); if (i >= 0) wpdWaiters.splice(i, 1)
+      try { wpdProc && wpdProc.kill() } catch {}
+      wpdProc = null; wpdBuf = ''
+      res(['ERR\ttimeout ' + line.split('\t').slice(0, 2).join(' ')])
+    }, timeoutMs)
     const onLine = l => {
+      if (done) return
       if (multi && l !== 'END' && !l.startsWith('ERR')) { lines.push(l); return }
+      done = true; clearTimeout(t)
       wpdWaiters.shift(); lines.push(l); res(lines)
     }
     wpdWaiters.push(onLine)
@@ -185,7 +197,7 @@ ipcMain.handle('wpd:open', async (_e, id) => {
 })
 ipcMain.handle('wpd:exec', async (_e, op, params, mode, data) => {
   const b64 = data && data.length ? Buffer.from(data).toString('base64') : '-'
-  const [l] = await wpdRequest(`EXEC\t0x${op.toString(16)}\t${(params || []).join(',')}\t${mode}\t${b64}`, false)
+  const [l] = await wpdRequest(`EXEC\t0x${op.toString(16)}\t${(params || []).join(',')}\t${mode}\t${b64}`, false, op === 0x9 || op === 0x1009 || mode === 'W' ? 120000 : 20000)
   if (!l.startsWith('RES\t')) throw new Error(l.replace(/^ERR\t/, '') || 'no reply')
   const f = l.split('\t')
   return { code: Number(f[1]), params: f[2] ? f[2].split(',').map(Number) : [], data: f[3] && f[3] !== '-' ? new Uint8Array(Buffer.from(f[3], 'base64')) : new Uint8Array(0) }
