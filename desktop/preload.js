@@ -19,3 +19,13 @@ contextBridge.exposeInMainWorld('MyFujiApp', {
   restartUpdate: () => ipcRenderer.invoke('app:restartUpdate'),
   saveFile: (name, _mime, base64) => { ipcRenderer.invoke('app:saveFile', name, base64) },
 })
+
+// Windows: USB through the system camera driver
+if (process.platform === 'win32') {
+  contextBridge.exposeInMainWorld('MyFujiWpd', {
+    list: () => ipcRenderer.invoke('wpd:list'),
+    open: id => ipcRenderer.invoke('wpd:open', id),
+    exec: (op, params, mode, data) => ipcRenderer.invoke('wpd:exec', op, params, mode, data),
+    close: () => ipcRenderer.invoke('wpd:close'),
+  })
+}

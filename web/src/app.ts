@@ -4,7 +4,7 @@
 import { hasWifi, netApi } from './net.ts'
 import { isAndroidApp, isDesktopApp, saveText, saveBytes, lastDiag } from './usb-bridge.ts'
 import { FujiCamera, type PresetData, type RawProp } from './ptp/session.ts'
-import { USBTransport } from './ptp/transport.ts'
+import { USBTransport, type WpdApi } from './ptp/transport.ts'
 import { FilmSim, FilmSimLabels, WBMode, MONOCHROME_SIMS, GrainEffect } from './profile/enums.ts'
 import { PRESET_DEFAULTS, translatePresetToUI, translateUIToPresetProps, type PresetUIValues } from './profile/preset-translate.ts'
 import { patchProfile, type ConversionParams } from './profile/d185.ts'
@@ -558,6 +558,19 @@ $('btnConnect').onclick = async () => {
       showTab('shoot')
       return
     }
+  }
+  const wpd = (window as unknown as { MyFujiWpd?: WpdApi }).MyFujiWpd
+  if (wpd) {
+    setBusy(true, 'Подключение по USB…')
+    const r = await cam.connectWpd(wpd).catch(e => ({ ok: false as const, error: String(e) }))
+    camText(); setBusy(false)
+    if (r.ok) {
+      await readSlots()
+      if (shootMode) { shootStatus(); if (!liveOn) void liveToggle(true) }
+      return
+    }
+    if (r.error !== 'cancelled') return info('Не удалось подключиться', `<p>${esc(r.error)}</p><p class="mute">Проверьте: камера включена, режим USB RAW CONV./BACKUP RESTORE (или USB TETHER SHOOTING AUTO для съёмки), кабель передачи данных. Закройте X Acquire и X RAW STUDIO.</p>`)
+    return info('Камера не найдена', '<p>Windows не видит камеру Fujifilm. Включите камеру, проверьте режим USB (RAW CONV./BACKUP RESTORE или TETHER SHOOTING AUTO) и кабель, затем нажмите «Подключить» снова.</p>')
   }
   if (!USBTransport.isSupported()) {
     info('USB недоступен', `<p>Это окно не даёт доступа к USB (например, MyFuji открыт внутри Claude).</p>

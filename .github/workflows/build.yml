@@ -108,6 +108,15 @@ jobs:
           npm ci
           npm run build
 
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build USB helper (Windows camera driver bridge)
+        working-directory: desktop/wpd
+        shell: cmd
+        run: |
+          cl /nologo /EHsc /O2 /MT /std:c++17 /DUNICODE /D_UNICODE wpd.cpp /link /OUT:MyFujiWpd.exe
+          echo LIST| MyFujiWpd.exe
+
       - name: Build Windows installer
         working-directory: desktop
         shell: bash

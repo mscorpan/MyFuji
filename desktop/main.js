@@ -134,3 +134,61 @@ ipcMain.handle('net:scan', async (_e, port, timeout) => {
   await Promise.all(tries)
   return found.sort()
 })
+
+// ---- USB on Windows through the system camera driver (WPD helper, see wpd/wpd.cpp) ----
+const { spawn } = require('child_process')
+let wpdProc = null, wpdBuf = '', wpdWaiters = [], wpdQueue = Promise.resolve()
+function wpdPath() {
+  const packed = path.join(process.resourcesPath || '', 'MyFujiWpd.exe')
+  return fs.existsSync(packed) ? packed : path.join(__dirname, 'wpd', 'MyFujiWpd.exe')
+}
+function wpdStart() {
+  if (wpdProc) return
+  wpdProc = spawn(wpdPath(), [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+  wpdProc.stdout.setEncoding('utf8')
+  wpdProc.stdout.on('data', d => {
+    wpdBuf += d
+    let i
+    while ((i = wpdBuf.indexOf('\n')) >= 0) {
+      const line = wpdBuf.slice(0, i).replace(/\r$/, ''); wpdBuf = wpdBuf.slice(i + 1)
+      if (line === 'READY') continue
+      const w = wpdWaiters[0]; if (w) w(line)
+    }
+  })
+  const fail = () => { wpdProc = null; const ws = wpdWaiters; wpdWaiters = []; ws.forEach(w => w('ERR\thelper stopped')) }
+  wpdProc.on('exit', fail); wpdProc.on('error', fail)
+}
+// one request at a time; collects lines until the reply is complete
+function wpdRequest(line, multi) {
+  const run = () => new Promise(res => {
+    wpdStart()
+    const lines = []
+    const onLine = l => {
+      if (multi && l !== 'END' && !l.startsWith('ERR')) { lines.push(l); return }
+      wpdWaiters.shift(); lines.push(l); res(lines)
+    }
+    wpdWaiters.push(onLine)
+    wpdProc.stdin.write(line + '\n')
+  })
+  const p = wpdQueue.then(run, run)
+  wpdQueue = p.catch(() => {})
+  return p
+}
+ipcMain.handle('wpd:list', async () => {
+  const lines = await wpdRequest('LIST', true)
+  return lines.filter(l => l.startsWith('DEV\t')).map(l => { const f = l.split('\t'); return { id: f[1], name: f[2] || '', maker: f[3] || '' } })
+})
+ipcMain.handle('wpd:open', async (_e, id) => {
+  const [l] = await wpdRequest('OPEN\t' + id, false)
+  if (l !== 'OK') throw new Error(l.replace(/^ERR\t/, ''))
+  return true
+})
+ipcMain.handle('wpd:exec', async (_e, op, params, mode, data) => {
+  const b64 = data && data.length ? Buffer.from(data).toString('base64') : '-'
+  const [l] = await wpdRequest(`EXEC\t0x${op.toString(16)}\t${(params || []).join(',')}\t${mode}\t${b64}`, false)
+  if (!l.startsWith('RES\t')) throw new Error(l.replace(/^ERR\t/, '') || 'no reply')
+  const f = l.split('\t')
+  return { code: Number(f[1]), params: f[2] ? f[2].split(',').map(Number) : [], data: f[3] && f[3] !== '-' ? new Uint8Array(Buffer.from(f[3], 'base64')) : new Uint8Array(0) }
+})
+ipcMain.handle('wpd:close', async () => { if (wpdProc) await wpdRequest('CLOSE', false); return true })
+app.on('will-quit', () => { if (wpdProc) { try { wpdProc.kill() } catch {} } })

@@ -2,7 +2,7 @@
   "name": "myfuji",
   "productName": "MyFuji",
   "version": "1.0.0",
-  "description": "MyFuji — presets, LUT and tethered shooting for Fujifilm X-H2",
+  "description": "MyFuji \u2014 presets, LUT and tethered shooting for Fujifilm X-H2",
   "author": "Marcel Scorpan",
   "main": "main.js",
   "private": true,
@@ -43,6 +43,12 @@
       {
         "provider": "generic",
         "url": "https://github.com/mscorpan/MyFuji/releases/latest/download"
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "wpd/MyFujiWpd.exe",
+        "to": "MyFujiWpd.exe"
       }
     ]
   },

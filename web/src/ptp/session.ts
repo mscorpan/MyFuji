@@ -8,6 +8,7 @@
 
 import { USBTransport, type LogFn } from './transport.ts'
 import { PTPOp, PTPResp, FujiOp, FujiProp, FujiPropNames, respName } from './constants.ts'
+import type { WpdApi } from './transport.ts'
 import { WifiDevice, jpegFromPacket, type NetApi } from '../net.ts'
 import { packU16, packU32, packPTPString, concat, PTPReader, parsePTPStringRaw } from '../util/binary.ts'
 
@@ -176,6 +177,24 @@ export class FujiCamera {
       // Non-fatal — fall back to USB product name
       this.modelName = this.transport.device?.productName ?? 'Unknown camera'
     }
+    return { ok: true }
+  }
+
+  /** Windows desktop app: connect through the system camera driver (no driver change needed). */
+  async connectWpd(api: WpdApi): Promise<{ ok: true } | { ok: false, error: string }> {
+    let devs: { id: string; name: string; maker: string }[] = []
+    try { devs = await api.list() } catch (e) { return { ok: false, error: String(e) } }
+    this.log('WPD devices: ' + (devs.map(d => `${d.maker} ${d.name}`).join('; ') || 'none'))
+    const d = devs.find(x => /fujifilm/i.test(x.maker + ' ' + x.name) || /X-[A-Z]\d/i.test(x.name))
+    if (!d) return { ok: false, error: 'cancelled' }
+    try { await api.open(d.id) } catch (e) { return { ok: false, error: String((e as Error).message ?? e) } }
+    this.transport.attachWpd(api, d.name || 'FUJIFILM')
+    await this.openSession()
+    try {
+      const info = await this.getDeviceInfo()
+      this.modelName = info.model || d.name; this.supportedProperties = new Set(info.properties); this.supportedOps = new Set(info.operations)
+    } catch (e) { this.modelName = d.name; this.log('GetDeviceInfo: ' + e) }
+    this.log(`Connected via Windows driver: ${this.modelName}`)
     return { ok: true }
   }
 

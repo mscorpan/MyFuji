@@ -11,3 +11,5 @@ android/local.properties
 desktop/node_modules/
 desktop/dist/
 desktop/www/
+desktop/wpd/*.exe
+desktop/wpd/*.obj

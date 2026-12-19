@@ -8,7 +8,7 @@
  * - Endpoint discovery uses the WebUSB interface model, not iteration
  */
 
-import { FUJI_VENDOR_ID, PTPOp } from './constants.ts'
+import { FUJI_VENDOR_ID, PTPOp, PTPResp } from './constants.ts'
 import { packContainer, unpackContainer, containerLength, type PTPContainerData } from './container.ts'
 import { ContainerType } from './constants.ts'
 
@@ -86,6 +86,14 @@ export class USBTransport {
     }
   }
 
+  /** Windows desktop: PTP through the system portable-device driver (see desktop/wpd). */
+  wpd: WpdApi | null = null
+  attachWpd(api: WpdApi, name: string): void {
+    this.wpd = api
+    this.device = { productName: name, productId: 0, vendorId: FUJI_VENDOR_ID, close: async () => { await api.close() } } as unknown as USBDevice
+    this._transactionId = 0
+  }
+
   /** Use an already connected Wi-Fi command pipe instead of a USB device. */
   attachWifi(dev: { productName: string }): void {
     this.device = dev as unknown as USBDevice
@@ -96,6 +104,7 @@ export class USBTransport {
 
   async disconnect(): Promise<void> {
     if (!this.device) return
+    if (this.wpd) { try { await this.wpd.close() } catch { /* ignore */ } this.wpd = null; this.device = null; this.log('Disconnected'); return }
     if (this.wifi) { try { await this.device.close() } catch { /* ignore */ } this.device = null; this.wifi = false; this.log('Disconnected'); return }
     try {
       await this.device.releaseInterface(0)
@@ -113,6 +122,7 @@ export class USBTransport {
    */
   async resetConnection(): Promise<void> {
     if (!this.device) return
+    if (this.wpd) return
     if (this.wifi) { this._transactionId = 0; return }
     try {
       await this.device.releaseInterface(0)
@@ -214,6 +224,14 @@ export class USBTransport {
     params: number[] = [],
     timeout = DEFAULT_TIMEOUT,
   ): Promise<{ code: number; params: number[]; data: Uint8Array }> {
+    if (this.wpd) {
+      const transactionId = this.nextTransactionId()
+      // the Windows driver owns the PTP session
+      if (opcode === PTPOp.OpenSession || opcode === PTPOp.CloseSession) return { code: PTPResp.OK, params: [], data: new Uint8Array(0) }
+      void transactionId
+      const r = await this.wpd.exec(opcode, params, WPD_DATA_IN.has(opcode) ? 'R' : 'N')
+      return { code: r.code, params: r.params, data: r.data }
+    }
     const transactionId = this.nextTransactionId()
 
     // Send COMMAND container
@@ -252,6 +270,11 @@ export class USBTransport {
     data: Uint8Array<ArrayBuffer>,
     timeout = DEFAULT_TIMEOUT,
   ): Promise<{ code: number; params: number[] }> {
+    if (this.wpd) {
+      this.nextTransactionId()
+      const r = await this.wpd.exec(opcode, params, 'W', data)
+      return { code: r.code, params: r.params }
+    }
     const transactionId = this.nextTransactionId()
 
     // Send COMMAND container
@@ -286,7 +309,7 @@ export class USBTransport {
    * Sends the command packet without waiting for a response.
    */
   fireCloseSession(): void {
-    if (!this.device) return
+    if (!this.device || this.wpd) return
     try {
       this.send({
         type: ContainerType.Command,
@@ -327,4 +350,14 @@ export class USBTransport {
     )
     return Promise.race([transfer, timer])
   }
+}
+
+/** PTP operations that return data to the host (for the Windows WPD bridge). */
+const WPD_DATA_IN = new Set([0x1001, 0x1004, 0x1005, 0x1007, 0x1008, 0x1009, 0x100A, 0x1014, 0x1015, 0x101B])
+
+export interface WpdApi {
+  list(): Promise<{ id: string; name: string; maker: string }[]>
+  open(id: string): Promise<void>
+  exec(op: number, params: number[], mode: 'N' | 'R' | 'W', data?: Uint8Array): Promise<{ code: number; params: number[]; data: Uint8Array }>
+  close(): Promise<void>
 }
