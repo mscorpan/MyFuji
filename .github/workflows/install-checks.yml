@@ -61,6 +61,7 @@ jobs:
             if [ "$name" = MyCinema ]; then root="$name"; fi
             src=$(grep -rl 'val status = api.responseCode' "$root/app/src/main/java")
             sed -i 's/val status = api.responseCode/val status = 403/' "$src"
+            sed -i 's/catch (_: Exception) {/catch (err: Exception) { err.printStackTrace();/' "$src"
             (cd "$root" && gradle :app:assembleDebug -PversionCode=1)
             cp "$root/app/build/outputs/apk/debug/app-debug.apk" "$name.apk"
           done
@@ -133,13 +134,21 @@ jobs:
                   time.sleep(1)
               raise Exception('Dialog missing: '+str(seen))
           failures=[]
-          for name,suffix in [('MyCinema','mycinema'),('MyCityBreak','mycitybreak'),('MyMoney','buhgalteria'),('MyFuji','myfuji')]:
+          for name,suffix in [('MyMoney','buhgalteria'),('MyCityBreak','mycitybreak'),('MyFuji','myfuji'),('MyCinema','mycinema')]:
               pkg='md.scorpan.'+suffix
               new=99999
               try:
                   assert 'Success' in adb('install',name+'.apk')
-                  launch()
-                  accept({'actualizează','обновить'},time.time()+40)
+                  for attempt in range(2):
+                      try:
+                          launch()
+                          print('versionCode',name,code(),flush=True)
+                          accept({'actualizează','обновить'},time.time()+22)
+                          break
+                      except Exception:
+                          print(shell('logcat','-d','-t','60','System.err:W','*:S')[-1400:])
+                          if attempt: raise
+                          shell('am','force-stop',pkg)
               except Exception as error:
                   print(name,'FAILED',str(error)[:180])
                   failures.append(name)
@@ -157,4 +166,5 @@ jobs:
             adb shell wm size ${{ matrix.size }}
             adb shell wm density ${{ matrix.dpi }}
             if [ "${{ matrix.device }}" = tablet ]; then adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; fi
+            sleep 15
             python3 -u "$RUNNER_TEMP/check.py"
