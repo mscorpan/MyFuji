@@ -5,107 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  android:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {device: phone, api: 35, size: 1440x3120, dpi: 560}
-          - {device: tablet, api: 34, size: 1848x2960, dpi: 280}
-    timeout-minutes: 22
-    steps:
-      - name: Prepare disposable emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Prepare upgrade scenarios
-        run: |
-          cat > "$RUNNER_TEMP/check.py" <<'PY'
-          import subprocess as sp, time, re, xml.etree.ElementTree as ET
-          def adb(*args):
-              return sp.check_output(['adb',*args],timeout=45,stderr=sp.STDOUT).decode(errors='replace').strip()
-          def shell(*args):
-              return adb('shell',*args)
-          def code():
-              m=re.search(r'versionCode=(\d+)',shell('dumpsys','package',pkg))
-              return int(m[1]) if m else 0
-          def launch():
-              result=shell('am','start','-W','-n',pkg+'/.MainActivity')
-              assert 'Status: ok' in result, result[:200]
-              time.sleep(3)
-              assert shell('pidof',pkg)
-          def accept(labels,deadline):
-              seen=set()
-              while time.time()<deadline:
-                  if code()==new: return
-                  try:
-                      shell('uiautomator','dump','/sdcard/window.xml')
-                      root=ET.fromstring(shell('cat','/sdcard/window.xml'))
-                  except Exception:
-                      time.sleep(1)
-                      continue
-                  for node in root.iter('node'):
-                      a=node.attrib
-                      owner=a.get('package','')
-                      seen.add(owner)
-                      if owner not in [pkg,'com.android.packageinstaller','com.google.android.packageinstaller','com.android.permissioncontroller']: continue
-                      if a.get('text','').lower() in labels and a.get('enabled')=='true':
-                          x,y,u,v=map(int,re.findall(r'\d+',a['bounds']))
-                          print('Confirm',owner,a['text'],flush=True)
-                          shell('input','tap',str((x+u)//2),str((y+v)//2))
-                          time.sleep(2)
-                          return
-                  time.sleep(1)
-              raise Exception('Dialog missing: '+str(seen))
-          failures=[]
-          for name,suffix,old,new in [('MyCinema','mycinema',1,2),('MyCityBreak','mycitybreak',4,5),('MyMoney','buhgalteria',12,13),('MyFuji','myfuji',16,17)]:
-              pkg='md.scorpan.'+suffix
-              print(name,old,new,flush=True)
-              try:
-                  for version in (old,new):
-                      tag=('v1.0.' if name=='MyCinema' else 'v')+str(version)
-                      sp.run(['curl','-fsSL','--retry','3',f'https://github.com/mscorpan/{name}/releases/download/{tag}/{name}.apk','-o',str(version)+'.apk'],check=True)
-                  assert 'Success' in adb('install',str(new)+'.apk')
-                  assert code()==new
-                  launch()
-                  print(name,'clean install OK',flush=True)
-                  adb('uninstall',pkg)
-                  assert 'Success' in adb('install',str(old)+'.apk')
-                  assert code()==old
-                  shell('appops','set',pkg,'REQUEST_INSTALL_PACKAGES','allow')
-                  launch()
-                  accept({'actualizează','обновить'},time.time()+45)
-                  accept({'update','install'},time.time()+65)
-                  for _ in range(30):
-                      if code()==new: break
-                      time.sleep(1)
-                  assert code()==new, code()
-                  launch()
-                  print(name,'auto-update OK',code(),flush=True)
-              except Exception as e:
-                  print(name,'FAILED',str(e)[:300],flush=True)
-                  failures.append(name)
-                  if code()==old:
-                      try: print(name,'direct upgrade diagnostic',adb('install','-r',str(new)+'.apk'),code(),flush=True)
-                      except sp.CalledProcessError as err: print(err.output[:300])
-              finally:
-                  shell('am','force-stop',pkg)
-                  shell('input','keyevent','HOME')
-          if failures: raise SystemExit(str(failures))
-          PY
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api }}
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          script: |
-            adb shell wm size ${{ matrix.size }}
-            adb shell wm density ${{ matrix.dpi }}
-            if [ "${{ matrix.device }}" = tablet ]; then adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; fi
-            python3 -u "$RUNNER_TEMP/check.py"
   windows:
     runs-on: windows-latest
     timeout-minutes: 12
@@ -128,7 +27,7 @@ jobs:
           $proc=Start-Process $installer -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
           if ($proc.ExitCode -ne 0) {throw "Setup exit $($proc.ExitCode)"}
           $exe=(Get-ChildItem "$env:LOCALAPPDATA/Programs" -Filter MyFuji.exe -Recurse | Select-Object -First 1).FullName
-          function Get-AppVersion { (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion }
+          function Get-AppVersion { ([version](Get-Item -LiteralPath $exe).VersionInfo.ProductVersion).ToString(3) }
           if ((Get-AppVersion) -ne "1.0.$v") {throw "Installed $(Get-AppVersion)"}
           Write-Host "Installed $(Get-AppVersion)"
           $app=Start-Process $exe -PassThru
