@@ -112,10 +112,15 @@ jobs:
 
       - name: Build USB helper (Windows camera driver bridge)
         working-directory: desktop/wpd
-        shell: cmd
+        shell: pwsh
         run: |
-          cl /nologo /EHsc /O2 /MT /std:c++17 /DUNICODE /D_UNICODE wpd.cpp /link /OUT:MyFujiWpd.exe
-          echo LIST| MyFujiWpd.exe
+          $out = & cl /nologo /EHsc /O2 /MT /std:c++17 /DUNICODE /D_UNICODE wpd.cpp /link /OUT:MyFujiWpd.exe 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { if ($code -ne 0 -and "$_" -match 'error') { "::error::$_" } else { "$_" } }
+          if ($code -ne 0) { exit 1 }
+          $t = "LIST" | .\MyFujiWpd.exe
+          "::notice::USB helper test: $($t -join ' | ')"
+          exit 0
 
       - name: Build Windows installer
         working-directory: desktop
