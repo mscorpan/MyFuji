@@ -1050,7 +1050,7 @@ $('lutMake').onclick = async () => {
 
 // ---------- меню камеры ----------
 
-document.querySelector('.seg')!.addEventListener('click', e => {
+$('camSeg').addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-sub]')
   if (!b) return
   document.querySelectorAll<HTMLElement>('.seg [data-sub]').forEach(x => x.classList.toggle('on', x === b))
