@@ -81,6 +81,15 @@ jobs:
       - run: npm run build
         working-directory: web
       - run: Copy-Item -Recurse web/dist desktop/www
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build and smoke-test Windows USB helper
+        working-directory: desktop/wpd
+        shell: pwsh
+        run: |
+          cl /nologo /EHsc /O2 /MT /std:c++17 /DUNICODE /D_UNICODE wpd.cpp /link /OUT:MyFujiWpd.exe
+          if ($LASTEXITCODE -ne 0) { throw 'USB helper compilation failed' }
+          $result = 'LIST' | .\MyFujiWpd.exe
+          if ($LASTEXITCODE -ne 0 -or $result -notcontains 'END') { throw 'USB helper did not finish device enumeration' }
       - run: node --check main.js
         working-directory: desktop
       - run: node --check preload.js

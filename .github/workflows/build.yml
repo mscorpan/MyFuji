@@ -66,15 +66,15 @@ jobs:
         if: ${{ env.HAS_KEY == 'true' }}
         run: cp android/app/build/outputs/apk/release/app-release.apk MyFuji.apk
 
-      - name: Publish release (used by in-app auto-update)
+      - name: Stage signed APK until Windows is ready
         if: ${{ env.HAS_KEY == 'true' }}
-        uses: softprops/action-gh-release@v2
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: v${{ github.run_number }}
-          name: "1.0.${{ github.run_number }}"
-          body: ${{ github.event.head_commit.message }}
-          files: MyFuji.apk
-          make_latest: true
+          name: release-apk
+          path: MyFuji.apk
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
       - name: Upload web app for GitHub Pages
         uses: actions/upload-pages-artifact@v3
@@ -133,14 +133,44 @@ jobs:
           npm ci
           npx electron-builder --win nsis --publish never
 
-      - name: Attach to the release (used by desktop auto-update)
+      - name: Retrieve signed APK
+        if: ${{ env.HAS_KEY == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: release-apk
+
+      - name: Validate complete release
+        if: ${{ env.HAS_KEY == 'true' }}
+        shell: pwsh
+        run: |
+          foreach ($file in 'MyFuji.apk','desktop/dist/MyFuji-Setup.exe','desktop/dist/MyFuji-Setup.exe.blockmap','desktop/dist/latest.yml') {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) { throw "Missing or empty: $file" }
+          }
+          $installer = Get-FileHash desktop/dist/MyFuji-Setup.exe -Algorithm SHA512
+          $digest = [Convert]::ToBase64String([Convert]::FromHexString($installer.Hash))
+          $meta = Get-Content desktop/dist/latest.yml -Raw
+          if (!$meta.Contains($digest) -or !$meta.Contains("version: 1.0.$env:GITHUB_RUN_NUMBER")) { throw 'Incorrect update manifest' }
+
+      - name: Stage both platforms in one draft
         if: ${{ env.HAS_KEY == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
+          fail_on_unmatched_files: true
           tag_name: v${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: "1.0.${{ github.run_number }}"
+          body: ${{ github.event.head_commit.message }}
           files: |
+            MyFuji.apk
             desktop/dist/MyFuji-Setup.exe
             desktop/dist/MyFuji-Setup.exe.blockmap
             desktop/dist/latest.yml
+
+      - name: Publish only after all uploads succeed
+        if: ${{ env.HAS_KEY == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "v${{ github.run_number }}" --draft=false --latest
     env:
       HAS_KEY: ${{ secrets.MYFUJI_KS_PASS != '' }}
