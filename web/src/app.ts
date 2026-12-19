@@ -560,7 +560,11 @@ $('btnConnect').onclick = async () => {
     }
   }
   if (!USBTransport.isSupported()) {
-    info('USB недоступен', '<p>Этот браузер или это окно не даёт доступа к USB.</p><ul><li>Используйте Google Chrome (ПК или Android).</li><li>Если страница открыта внутри другого приложения, откройте файл приложения прямо в Chrome.</li></ul><p>Запасной вариант: «Открыть в FilmKit» отправляет пресет в FilmKit, который пишет его в камеру.</p>')
+    info('USB недоступен', `<p>Это окно не даёт доступа к USB (например, MyFuji открыт внутри Claude).</p>
+      <p>Камеру подключайте в одной из этих версий:</p>
+      <ul><li><b>Windows:</b> <a href="https://github.com/mscorpan/MyFuji/releases/latest/download/MyFuji-Setup.exe" target="_blank" rel="noopener">MyFuji для Windows</a> — USB и Wi-Fi.</li>
+      <li><b>Chrome на ПК:</b> <a href="https://mscorpan.github.io/MyFuji/" target="_blank" rel="noopener">mscorpan.github.io/MyFuji</a> — USB.</li>
+      <li><b>Android:</b> <a href="https://github.com/mscorpan/MyFuji/releases/latest/download/MyFuji.apk" target="_blank" rel="noopener">MyFuji.apk</a> — USB и Wi-Fi.</li></ul>`)
     return
   }
   setBusy(true, 'Подключение…')
