@@ -31,7 +31,7 @@ class Updater(private val act: MainActivity) {
                 c.connectTimeout = 10000; c.readTimeout = 15000
                 if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode}")
                 val j = JSONObject(c.inputStream.bufferedReader().readText())
-                val code = j.getString("tag_name").trimStart('v', 'V').substringBefore('.').toIntOrNull() ?: 0
+                val code = releaseCode(j.getString("tag_name")) ?: 0
                 val name = j.optString("name", j.getString("tag_name"))
                 val notes = j.optString("body", "").take(600)
                 val assets = j.getJSONArray("assets")
@@ -98,4 +98,12 @@ class Updater(private val act: MainActivity) {
     }
 
     private fun toast(s: String) = act.runOnUiThread { Toast.makeText(act, s, Toast.LENGTH_LONG).show() }
+}
+
+internal fun releaseCode(tag: String): Int? {
+    val prefix = "v"
+    if (!tag.startsWith(prefix, ignoreCase = true)) return null
+    val digits = tag.drop(prefix.length)
+    if (digits.any { it !in '0'..'9' }) return null
+    return digits.toIntOrNull()?.takeIf { it > 0 }
 }

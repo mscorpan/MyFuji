@@ -40,6 +40,18 @@ jobs:
           cache-read-only: true
       - name: Compile, test and lint debug
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+      - name: Verify Android test results
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+          reports = Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')
+          cases = [case for report in reports for case in ElementTree.parse(report).iter('testcase')]
+          passed = [case for case in cases if not len(case)]
+          print(f'Android unit tests passed: {len(passed)} / {len(cases)}')
+          if not any(c.get('classname', '').endswith('.ReleaseCodeTest') for c in passed):
+              raise SystemExit('No passing release code tests')
+          PY
       - name: Check APK contents
         run: |
           apk=app/build/outputs/apk/debug/app-debug.apk
@@ -74,6 +86,8 @@ jobs:
       - run: node --check preload.js
         working-directory: desktop
       - run: npm ci
+        working-directory: desktop
+      - run: npm audit --audit-level=low
         working-directory: desktop
       - run: npm run dist
         working-directory: desktop
