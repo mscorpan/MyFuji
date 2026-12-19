@@ -308,6 +308,7 @@ function tryDownload(name: string, text: string) {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
     a.download = name; document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
   } catch { /* недоступно во встроенном окне */ }
 }
 const stamp = () => { const d = new Date(); const z = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}` }
@@ -864,6 +865,7 @@ function saveBinary(name: string, data: Uint8Array, mime: string) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: mime }))
   a.download = name; document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
 }
 
 
