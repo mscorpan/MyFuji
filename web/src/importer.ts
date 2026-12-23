@@ -116,7 +116,7 @@ export function initImporter(ui: Ui): void {
       log(`Импорт: камера ${inv.name} ${inv.ip}:${inv.port}`); if (inv.raw) log('Импорт invite: ' + inv.raw.replace(/\r?\n/g, ' | '))
       status(`Камера найдена (${inv.ip}), подключаюсь…`)
       const r = await imp.connectWifiTether(net, inv.ip, inv.port || 55740)
-      if (!r.ok) { status('Не удалось подключиться: ' + r.error + (inv.raw ? ' · Камера сообщила: ' + inv.raw.replace(/\0/g, '').replace(/\r?\n/g, ' | ') : '')); return }
+      if (!r.ok) { status(`[${window.MyFujiApp?.version?.() ?? ''}] Не удалось подключиться: ` + r.error + (inv.raw ? ' · Камера сообщила: ' + inv.raw.replace(/\0/g, '').replace(/\r?\n/g, ' | ') : '')); return }
       const inFolder = new Set(await fs.list())
       const seen = new Set<number>(await imp.tetherHandles())
       let got = 0

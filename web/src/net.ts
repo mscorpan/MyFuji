@@ -99,7 +99,9 @@ export class WifiDevice {
     // X-H2 announces 15740 (standard PTP/IP) after discovery; older bodies use the Fuji port 55740
     const ports = [...new Set([this.port, PORT_CMD])]
     let pi = 0
+    const tried = new Map<number, string>()
     while (Date.now() < deadline) {
+      if (lastErr && this.port) tried.set(this.port, lastErr.replace(/^failed to connect to \S+ \(port \d+\) from \S+ \(port \d+\) after \d+ms: /, ''))
       this.port = ports[pi++ % ports.length]
       try { this.sock = await this.net.open(this.host, this.port, 'stream', 5000) } catch (e) {
         lastErr = String((e as Error).message ?? e)
@@ -137,7 +139,8 @@ export class WifiDevice {
       await this.net.close(this.sock).catch(() => {})
       await new Promise(r => setTimeout(r, 1500))
     }
-    throw new Error(lastErr || 'нет ответа камеры')
+    if (lastErr) tried.set(this.port, lastErr.replace(/^failed to connect to \S+ \(port \d+\) from \S+ \(port \d+\) after \d+ms: /, ''))
+    throw new Error(tried.size ? [...tried].map(([p, e]) => `порт ${p}: ${e}`).join(' · ') : (lastErr || 'нет ответа камеры'))
   }
 
   // ── standard PTP/IP (ISO 15740 / CIPA DC-005), used on port 15740 ──
