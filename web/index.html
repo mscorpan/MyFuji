@@ -107,6 +107,7 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
 .cur .mobonly{margin-left:auto;min-height:28px;font-size:12px;padding:0 8px}
 .mobonly{display:none}
 .cur{align-items:center}
+body.t-import .cur{display:none}
 @media(max-width:899px){
   /* phone / narrow: the whole page scrolls; tabs stay fixed at the bottom */
   body{overflow:auto}
@@ -322,11 +323,14 @@ td button{min-height:30px;padding:0 8px;font-size:12px}
     </div>
     <div class="row"><button id="imGo" class="rec">Подключиться и скачать</button></div>
     <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:14px"><input type="checkbox" id="imWatch"> Оставаться на связи и скачивать новые снимки сразу</label>
-    <div class="fl" style="margin-top:10px">Адрес камеры
+    <div class="fl" style="margin-top:10px">Как подключена камера
+      <select id="imMode"><option value="ap">Через точку доступа телефона (съёмка с привязкой)</option><option value="direct">Wi-Fi камеры (беспроводная связь со смартфоном)</option></select>
+    </div>
+    <div class="fl" id="imHostBox" style="margin-top:10px">Адрес камеры
       <input id="imHost" inputmode="decimal" autocomplete="off" placeholder="192.168.0.1">
     </div>
     <div class="row"><button id="imReset">Сбросить список скачанного</button></div>
-    <p class="mute" style="font-size:12px;margin:14px 0 0">Скачиваются только JPEG в полном размере, RAW остаются на карте. Уже скачанные снимки пропускаются. Как подключить: на камере включите беспроводную связь со смартфоном; подключите телефон к Wi-Fi камеры (сеть FUJIFILM-X-H2-…), затем нажмите «Подключиться и скачать» и, если камера спросит, подтвердите на ней. Приложение FUJIFILM XApp в это время должно быть закрыто.</p>
+    <p class="mute" style="font-size:12px;margin:14px 0 0">Скачиваются только JPEG в полном размере, RAW остаются на карте. <b>Точка доступа телефона:</b> на камере профиль подключения «съёмка с привязкой» по беспроводной сети с точкой доступа телефона; нажмите «Подключиться и скачать» — камера сама найдёт приложение, и каждый новый снимок будет сразу копироваться в папку. <b>Wi-Fi камеры:</b> телефон подключён к сети FUJIFILM-X-H2-…, скачиваются снимки с карты; XApp в это время закрыт.</p>
   </div>
 
   <div class="pane hid" id="pane-camera">

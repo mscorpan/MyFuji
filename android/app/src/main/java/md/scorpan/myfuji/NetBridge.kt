@@ -50,6 +50,7 @@ class NetBridge(private val act: MainActivity) {
                     "close" -> { close(a.getString(0)); "true" }
                     "scan" -> scan(a.getInt(0), a.getInt(1))
                     "invite" -> invite(a.getInt(0))
+                    "inviteCancel" -> { try { inviteServer?.close() } catch (_: Exception) { }; "true" }
                     else -> throw IllegalArgumentException("unknown $method")
                 }
                 reply(id, true, r)

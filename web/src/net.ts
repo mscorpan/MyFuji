@@ -18,6 +18,7 @@ export interface NetApi {
   scan(port: number, timeoutMs: number): Promise<string[]>
   /** Fujifilm wireless tether discovery: waits until the camera announces itself, returns its command address */
   invite?(timeoutMs: number): Promise<{ ip: string; port: number; name: string }>
+  inviteCancel?(): Promise<void>
 }
 
 declare global {
@@ -62,6 +63,7 @@ function androidNet(): NetApi | null {
     close: async s => { await call('close', [s]) },
     scan: (p, t) => call<string[]>('scan', [p, t]),
     invite: t => call<{ ip: string; port: number; name: string }>('invite', [t]),
+    inviteCancel: async () => { await call('inviteCancel', []) },
   }
 }
 

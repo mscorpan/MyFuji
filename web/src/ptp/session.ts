@@ -322,6 +322,53 @@ export class FujiCamera {
     }
   }
 
+  /**
+   * Wireless tether over an access point (e.g. the phone's hotspot), for receiving new shots.
+   * libfuji: after discovery and OpenSession this mode uses plain PTP (GetObjectHandles etc.).
+   */
+  async connectWifiTether(net: NetApi, host: string, port: number): Promise<{ ok: true } | { ok: false, error: string }> {
+    const dev = new WifiDevice(net, host, this.log, port)
+    try { await dev.connect() } catch (e) { return { ok: false, error: String((e as Error).message ?? e) } }
+    this.transport.attachWifi(dev)
+    await this.sleep(80)
+    if (!await this.openSession()) { await this.transport.disconnect(); return { ok: false, error: 'OpenSession' } }
+    this.modelName = dev.productName
+    try { const info = await this.getDeviceInfo(); if (info.model) this.modelName = info.model } catch { /* optional */ }
+    return { ok: true }
+  }
+
+  /** Handles of the pictures the camera currently offers in tether mode. */
+  tetherHandles(): Promise<number[]> {
+    return this.enqueue('default', async () => {
+      await this.readProp(0xD212).catch(() => null)
+      return this.handles()
+    })
+  }
+
+  /** Info + (for JPEG) download of one tether object, in 1 MB parts. */
+  tetherFetch(h: number, onStart: (name: string) => Promise<boolean>, onPart: (part: Uint8Array, done: number, total: number) => Promise<void>): Promise<{ name: string; jpeg: boolean; ok: boolean } | null> {
+    return this.enqueue('default', async () => {
+      const oi = await this.transport.sendCommand(PTPOp.GetObjectInfo, [h], 15_000)
+      if (oi.code !== PTPResp.OK) return null
+      const r = new PTPReader(oi.data)
+      r.u32(); const fmt = r.u16(); r.u16(); const size = r.u32()
+      r.u16(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u16(); r.u32(); r.u32()
+      const name = r.str()
+      const jpeg = fmt === 0x3801 || /\.jpe?g$/i.test(name)
+      if (!jpeg) return { name, jpeg, ok: true }
+      if (!await onStart(name)) return { name, jpeg, ok: false }
+      let off = 0, ok = size > 0
+      while (off < size) {
+        const n = Math.min(0x100000, size - off)
+        const g = await this.transport.sendCommand(0x101B, [h, off, n], 60_000)
+        if (g.code !== PTPResp.OK || !g.data.length) { ok = false; break }
+        off += g.data.length
+        await onPart(g.data, off, size)
+      }
+      return { name, jpeg, ok }
+    })
+  }
+
   /** Number of pictures the camera offers (refreshes the event list first). */
   importTotal(): Promise<number> {
     return this.enqueue('default', async () => { await this.fujiEvents(); return this.importCount })

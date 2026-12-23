@@ -37,6 +37,11 @@ export function initImporter(ui: Ui): void {
   watchBox.checked = localStorage.getItem(K_WATCH) !== '0'
   watchBox.onchange = () => localStorage.setItem(K_WATCH, watchBox.checked ? '1' : '0')
   ;($('imHost') as HTMLInputElement).value = localStorage.getItem(K_HOST) || '192.168.0.1'
+  const modeSel = $('imMode') as HTMLSelectElement
+  modeSel.value = localStorage.getItem('myfuji:importMode') || (netApi()!.invite ? 'ap' : 'direct')
+  if (!netApi()!.invite) modeSel.querySelector('option[value=ap]')?.remove()
+  const showMode = () => { $('imHostBox').classList.toggle('hid', modeSel.value === 'ap'); localStorage.setItem('myfuji:importMode', modeSel.value) }
+  modeSel.onchange = showMode; showMode()
 
   const showFolder = async () => {
     const n = await fs.name()
@@ -52,6 +57,7 @@ export function initImporter(ui: Ui): void {
     $('imGo').classList.toggle('rec', !r)
     $('imPick').toggleAttribute('disabled', r)
     ;($('imHost') as HTMLInputElement).disabled = r
+    modeSel.disabled = r
   }
 
   async function download(h: number, name: string, inFolder: Set<string>): Promise<boolean> {
@@ -96,6 +102,50 @@ export function initImporter(ui: Ui): void {
       if (h % 20 === 0) { status(`Отмечаю снимки на карте: ${total - h} из ${total}`); bar((total - h) / total) }
     }
     bar(null); saveDone()
+  }
+
+  /** Hotspot / access point: wait for the camera, then copy every new JPEG it reports. */
+  async function runAp(): Promise<void> {
+    const net = netApi()!
+    stopReq = false; setRunning(true)
+    status('Жду камеру… На камере выберите профиль «съёмка с привязкой» с точкой доступа телефона.')
+    try {
+      const inv = await net.invite!(120_000).catch(e => ({ error: String((e as Error).message ?? e) })) as { ip: string; port: number; name: string; raw?: string } | { error: string }
+      if (stopReq) return
+      if ('error' in inv) { status('Камера не ответила: ' + inv.error); return }
+      log(`Импорт: камера ${inv.name} ${inv.ip}:${inv.port}`); if (inv.raw) log('Импорт invite: ' + inv.raw.replace(/\r?\n/g, ' | '))
+      status(`Камера найдена (${inv.ip}), подключаюсь…`)
+      const r = await imp.connectWifiTether(net, inv.ip, inv.port || 55740)
+      if (!r.ok) { status('Не удалось подключиться: ' + r.error); return }
+      const inFolder = new Set(await fs.list())
+      const seen = new Set<number>(await imp.tetherHandles())
+      let got = 0
+      status(`Подключено: ${imp.modelName}. Снимайте — новые JPEG сразу попадут в папку.`)
+      while (!stopReq) {
+        const hs = await imp.tetherHandles()
+        for (const h of hs) {
+          if (seen.has(h) || stopReq) continue
+          seen.add(h)
+          let tok = ''
+          const res = await imp.tetherFetch(h, async name => {
+            if (inFolder.has(name)) return false
+            status(`Скачиваю ${name}…`)
+            tok = await fs.begin(name, 'image/jpeg'); return !!tok
+          }, async (part, d, t) => { await fs.append(tok, part); bar(d / t) })
+          bar(null)
+          if (tok) { const closed = await fs.end(tok); if (res?.ok && closed) { got++; inFolder.add(res.name); log('Импорт: ' + res.name) } }
+          status(`На связи с камерой. Скачано за сеанс: ${got}.`)
+        }
+        await new Promise(r => setTimeout(r, 1500))
+      }
+    } catch (e) {
+      log('Импорт: ' + String((e as Error).message ?? e))
+      status('Связь с камерой прервалась: ' + String((e as Error).message ?? e))
+    } finally {
+      bar(null)
+      await imp.disconnect().catch(() => {})
+      setRunning(false)
+    }
   }
 
   async function run(): Promise<void> {
@@ -143,8 +193,8 @@ export function initImporter(ui: Ui): void {
   }
 
   $('imGo').onclick = () => {
-    if (running) { stopReq = true; status('Останавливаю…'); return }
-    void run()
+    if (running) { stopReq = true; status('Останавливаю…'); void netApi()!.inviteCancel?.().catch(() => {}); return }
+    void (modeSel.value === 'ap' ? runAp() : run())
   }
   $('imReset').onclick = async () => {
     const ok = await modal('Сбросить список скачанного', '<p>Приложение забудет, какие снимки уже скачаны. Файлы в папке не удаляются: снимки с теми же именами всё равно будут пропущены.</p>',
