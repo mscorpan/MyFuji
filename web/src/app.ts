@@ -545,11 +545,11 @@ $('btnConnect').onclick = async () => {
     let port = 55740
     const waitCam = async (): Promise<boolean> => {
       setBusy(true, 'Жду камеру… На камере выберите профиль подключения «съёмка с привязкой» по Wi-Fi. Телефон и камера — в одной сети (можно точка доступа телефона).')
-      const r = await net.invite!(90_000).catch(e => ({ error: String((e as Error).message ?? e) }))
+      const r = await net.invite!(90_000).catch(e => ({ error: String((e as Error).message ?? e) })) as { ip: string; port: number; name: string; raw?: string } | { error: string }
       setBusy(false)
       if ('error' in r) { void info('Камера не ответила', `<p>${esc(r.error)}</p><p class="mute">Проверьте, что камера подключена к той же сети Wi-Fi и на ней выбран профиль съёмки с привязкой по беспроводной сети.</p>`); return false }
       ip = r.ip; port = r.port || 55740
-      log(`Wi-Fi: камера ${r.name || ''} ${ip}:${port}`)
+      log(`Wi-Fi: камера ${r.name || ''} ${ip}:${port}`); if (r.raw) log('Wi-Fi invite: ' + r.raw.replace(/\r?\n/g, ' | '))
       return true
     }
     if (how === 'scan') {
@@ -579,7 +579,7 @@ $('btnConnect').onclick = async () => {
         }
       }
       camText(); setBusy(false)
-      if (!r.ok) return info('Не удалось подключиться по Wi-Fi', `<p>${esc(r.error)}</p><p class="mute">Камера включена, в режиме беспроводной съёмки с привязкой, в той же сети; адрес ${esc(ip)}.</p>`)
+      if (!r.ok) return info('Не удалось подключиться по Wi-Fi', `<p>${esc(r.error)}</p><p class="mute">Камера включена, в режиме беспроводной съёмки с привязкой, в той же сети; адрес ${esc(ip)}:${port}.</p><pre style="font-size:11px;white-space:pre-wrap;max-height:30vh;overflow:auto">${esc(logLines.slice(-8).join('\n'))}</pre>`)
       showTab('shoot')
       return
     }

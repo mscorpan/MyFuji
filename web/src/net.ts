@@ -95,7 +95,12 @@ export class WifiDevice {
     const deadline = Date.now() + 60_000
     let lastErr = ''
     while (Date.now() < deadline) {
-      this.sock = await this.net.open(this.host, this.port, 'stream', 5000)
+      try { this.sock = await this.net.open(this.host, this.port, 'stream', 5000) } catch (e) {
+        // after discovery the camera needs a few seconds to open its command port
+        lastErr = String((e as Error).message ?? e)
+        this.log(`Wi-Fi: ${this.host}:${this.port} ещё не отвечает, повтор`)
+        await new Promise(r => setTimeout(r, 1500)); continue
+      }
       const req = new Uint8Array(82)
       const v = new DataView(req.buffer)
       v.setUint32(0, 82, true); v.setUint32(4, 1, true); v.setUint32(8, 0x8f53e4f2, true)
