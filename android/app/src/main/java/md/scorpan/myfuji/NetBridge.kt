@@ -181,7 +181,7 @@ class NetBridge(private val act: MainActivity) {
             try {
                 while (!stop.get()) {
                     for ((ds, la) in socks) {
-                        val msg = "DISCOVERY * HTTP/1.1\r\nHOST: ${la.hostAddress}\r\nMX: 5\r\nSERVICE: PCSS/1.0\r\n".toByteArray()
+                        val msg = "DISCOVERY * HTTP/1.1\r\nHOST: ${la.hostAddress}\r\nMX: 5\r\nSERVICE: PCSS/1.0\r\n".toByteArray() + byteArrayOf(0)
                         for (dst in listOf(pre(la) + "255", "255.255.255.255")) {
                             try { ds.send(java.net.DatagramPacket(msg, msg.size, java.net.InetAddress.getByName(dst), 51562)) } catch (_: Exception) { }
                         }
@@ -193,15 +193,25 @@ class NetBridge(private val act: MainActivity) {
         try {
             server.soTimeout = timeoutMs
             server.accept().use { c ->
-                c.soTimeout = 5000
+                c.soTimeout = 1000
+                // read the whole invitation (it ends with the SERVICE line)
+                val sb = StringBuilder()
                 val buf = ByteArray(2048)
-                val n = c.getInputStream().read(buf)
-                val text = if (n > 0) String(buf, 0, n) else ""
-                c.getOutputStream().write("HTTP/1.1 200 OK\r\n\r\n".toByteArray()); c.getOutputStream().flush()
+                val t0 = System.currentTimeMillis()
+                while (System.currentTimeMillis() - t0 < 3000) {
+                    val n = try { c.getInputStream().read(buf) } catch (_: java.net.SocketTimeoutException) { 0 }
+                    if (n < 0) break
+                    if (n > 0) sb.append(String(buf, 0, n, Charsets.ISO_8859_1))
+                    if (Regex("(?im)^SERVICE\\s*:.*\\r?\\n").containsMatchIn(sb)) break
+                }
+                val text = sb.toString()
+                // exact acknowledgment, trailing NUL included (libfuji / openfugaku)
+                c.getOutputStream().write("HTTP/1.1 200 OK\r\n".toByteArray() + byteArrayOf(0)); c.getOutputStream().flush()
                 fun field(k: String) = Regex("(?im)^\\s*$k\\s*:\\s*(\\S+)").find(text)?.groupValues?.get(1)
                 val ip = field("DSC") ?: c.inetAddress.hostAddress ?: ""
                 val port = field("DSCPORT")?.toIntOrNull() ?: 55740
                 val name = field("CAMERANAME") ?: ""
+                Thread.sleep(150)
                 return JSONObject().put("ip", ip).put("port", port).put("name", name).put("raw", text.take(400)).toString()
             }
         } catch (e: java.net.SocketTimeoutException) {

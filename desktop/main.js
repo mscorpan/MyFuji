@@ -151,9 +151,10 @@ ipcMain.handle('net:invite', (_e, timeout) => new Promise((resolve, reject) => {
     c.setEncoding('latin1')
     c.on('data', d => {
       buf += d
-      c.end('HTTP/1.1 200 OK\r\n\r\n')
+      if (!/^SERVICE\s*:.*\r?\n/im.test(buf)) return
+      c.end(Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\n'), Buffer.from([0])]))
       const f = k => (new RegExp('^\\s*' + k + '\\s*:\\s*(\\S+)', 'im').exec(buf) || [])[1]
-      finish(null, { ip: f('DSC') || c.remoteAddress.replace(/^::ffff:/, ''), port: Number(f('DSCPORT')) || 55740, name: f('CAMERANAME') || '' })
+      setTimeout(() => finish(null, { ip: f('DSC') || c.remoteAddress.replace(/^::ffff:/, ''), port: Number(f('DSCPORT')) || 55740, name: f('CAMERANAME') || '', raw: buf.slice(0, 400) }), 150)
     })
     c.on('error', () => {})
   })
@@ -173,7 +174,7 @@ ipcMain.handle('net:invite', (_e, timeout) => new Promise((resolve, reject) => {
     }
     const send = () => {
       for (const [s, ip] of socks) {
-        const msg = Buffer.from(`DISCOVERY * HTTP/1.1\r\nHOST: ${ip}\r\nMX: 5\r\nSERVICE: PCSS/1.0\r\n`)
+        const msg = Buffer.concat([Buffer.from(`DISCOVERY * HTTP/1.1\r\nHOST: ${ip}\r\nMX: 5\r\nSERVICE: PCSS/1.0\r\n`), Buffer.from([0])])
         for (const dst of [ip.replace(/\.\d+$/, '.255'), '255.255.255.255']) s.send(msg, 51562, dst, () => {})
       }
     }

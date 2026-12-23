@@ -122,7 +122,7 @@ export class WifiDevice {
         this.log(`Wi-Fi: connected to ${this.productName} at ${this.host}`)
         return
       }
-      lastErr = type === 5 ? 'камера отклонила подключение' : 'неожиданный ответ ' + type
+      lastErr = type === 5 ? 'камера отклонила подключение' : `неожиданный ответ ${type} (длина ${len}): ${Array.from(rest.subarray(0, 24)).map(b => b.toString(16).padStart(2, '0')).join(' ')}`
       this.log('Wi-Fi init: ' + lastErr + ', retry')
       await this.net.close(this.sock).catch(() => {})
       await new Promise(r => setTimeout(r, 1500))
