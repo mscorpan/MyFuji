@@ -232,6 +232,143 @@ export class FujiCamera {
     return { ok: true }
   }
 
+  // ── Wi-Fi import ("Беспроводная связь" mode, the one Fujifilm XApp uses) ──
+  // Sequence follows libfuji (petabyt/libfuji, fuji_setup / fuji_download_file_ex).
+  private importCount = 0
+  private camState = -1
+
+  /** Reads the Fujifilm event list (D212): u16 count, then {u16 code, u32 value}. */
+  private async fujiEvents(): Promise<void> {
+    const p = await this.readProp(0xD212)
+    if (!p || p.bytes.length < 2) return
+    const b = p.bytes, v = new DataView(b.buffer, b.byteOffset, b.byteLength)
+    const n = v.getUint16(0, true)
+    for (let i = 0; i < n && 2 + i * 6 + 6 <= b.length; i++) {
+      const code = v.getUint16(2 + i * 6, true), val = v.getUint32(4 + i * 6, true)
+      if (code === 0xDF00) this.camState = val
+      else if (code === 0xD222) this.importCount = val
+    }
+  }
+
+  private async writeU32(prop: number, val: number): Promise<boolean> {
+    const d = new Uint8Array(4); new DataView(d.buffer).setUint32(0, val, true)
+    return this.writePropRaw(prop, d)
+  }
+
+  /** Same value width as the camera reported (2 or 4 bytes). */
+  private async writeLike(prop: number, like: Uint8Array, val: number): Promise<boolean> {
+    return like.length === 2 ? this.writePropU16(prop, val) : this.writeU32(prop, val)
+  }
+
+  /**
+   * Connects to the camera in its Wi-Fi image transfer mode for downloading pictures.
+   * The camera may show a confirmation dialog; onWait is called while it is pending.
+   */
+  async connectWifiImport(net: NetApi, host: string, onWait?: () => void): Promise<{ ok: true } | { ok: false, error: string }> {
+    const dev = new WifiDevice(net, host, this.log)
+    try { await dev.connect() } catch (e) { return { ok: false, error: String((e as Error).message ?? e) } }
+    this.transport.attachWifi(dev)
+    await this.sleep(80)
+    if (!await this.openSession()) { await this.transport.disconnect(); return { ok: false, error: 'OpenSession' } }
+    this.modelName = dev.productName
+    this.camState = -1; this.importCount = 0
+    try {
+      await this.fujiEvents()
+      const t0 = Date.now()
+      while (this.camState <= 0 && Date.now() - t0 < 90_000) {
+        onWait?.(); await this.sleep(300); await this.fujiEvents()
+      }
+      if (this.camState <= 0) throw new Error('камера не подтвердила подключение')
+      const df24 = await this.readProp(0xDF24)
+      const remote = !!df24 || this.camState === 6
+      const st = this.camState
+      const mode = remote ? 5 : st === 1 ? 1 : st === 3 ? 3 : 2
+      this.log(`Wi-Fi import: state ${st}, mode ${mode}`)
+      await this.writePropU16(0xDF01, mode)
+      await this.fujiEvents()
+      if (st !== 1) {
+        if (!df24) {
+          const v = await this.readProp(0xDF22)
+          if (v) await this.writePropRaw(0xDF22, v.bytes).catch(() => false)
+        } else {
+          await this.writeLike(0xDF24, df24.bytes, 0x2000C).catch(() => false)
+        }
+        if (df24 && this.camState === 6) {
+          // enter and leave remote mode once, then switch to the image browser
+          await this.fujiEvents()
+          const oc = await this.transport.sendCommand(0x101C, [0, 0])
+          const tid = this.transport.lastTransactionId
+          await this.fujiEvents()
+          if (oc.code === PTPResp.OK) await this.transport.sendCommand(0x1018, [tid]).catch(() => null)
+          await this.fujiEvents()
+          await this.writePropU16(0xDF00, 6)
+          await this.fujiEvents(); await this.fujiEvents()
+          await this.writePropU16(0xDF01, 11)
+          await this.fujiEvents()
+          const v25 = await this.readProp(0xDF25)
+          if (v25) await this.writeLike(0xDF25, v25.bytes, 5).catch(() => false)
+          await this.fujiEvents()
+        }
+      }
+      if (!this.importCount) {
+        const c = await this.readProp(0xD222)
+        if (c && typeof c.value === 'number') this.importCount = c.value
+      }
+      this.log(`Wi-Fi import: ${this.importCount} снимков на карте`)
+      return { ok: true }
+    } catch (e) {
+      await this.transport.disconnect().catch(() => {})
+      return { ok: false, error: String((e as Error).message ?? e) }
+    }
+  }
+
+  /** Number of pictures the camera offers (refreshes the event list first). */
+  importTotal(): Promise<number> {
+    return this.enqueue('default', async () => { await this.fujiEvents(); return this.importCount })
+  }
+
+  /** Object info for handle n (1-based in this mode). */
+  importInfo(h: number): Promise<{ name: string; size: number; date: string; jpeg: boolean } | null> {
+    return this.enqueue('default', async () => {
+      const oi = await this.transport.sendCommand(PTPOp.GetObjectInfo, [h], 15_000)
+      if (oi.code !== PTPResp.OK) return null
+      const r = new PTPReader(oi.data)
+      r.u32(); const fmt = r.u16(); r.u16(); const size = r.u32()
+      r.u16(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u16(); r.u32(); r.u32()
+      const name = r.str(); let date = ''
+      try { date = r.str() } catch { /* optional */ }
+      return { name, size, date, jpeg: fmt === 0x3801 || /\.jpe?g$/i.test(name) }
+    })
+  }
+
+  /** Downloads one picture in 1 MB parts; onPart gets each part as it arrives. */
+  importGet(h: number, onPart: (part: Uint8Array, done: number, total: number) => Promise<void>): Promise<boolean> {
+    return this.enqueue('default', async () => {
+      await this.fujiEvents()
+      // full-size file instead of the reduced smartphone copy
+      await this.writePropU16(0xD227, 1).catch(() => false)
+      let ok = false
+      try {
+        const oi = await this.transport.sendCommand(PTPOp.GetObjectInfo, [h], 15_000)
+        if (oi.code !== PTPResp.OK) return false
+        const r = new PTPReader(oi.data); r.u32(); r.u16(); r.u16()
+        const size = r.u32()
+        let off = 0; ok = size > 0
+        while (off < size) {
+          const n = Math.min(0x100000, size - off)
+          const g = await this.transport.sendCommand(0x101B, [h, off, n], 60_000)
+          if (g.code !== PTPResp.OK || !g.data.length) { ok = false; break }
+          off += g.data.length
+          await onPart(g.data, off, size)
+        }
+      } finally {
+        await this.fujiEvents().catch(() => {})
+        await this.writePropU16(0xD227, 0).catch(() => false)
+      }
+      return ok
+    })
+  }
+
   /** Best-effort session close for page unload — fire and forget, no await. */
   emergencyClose(): void {
     if (this.sessionOpen) {

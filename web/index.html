@@ -115,7 +115,7 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
   .work{display:block}
   .stage{background:var(--bg);border-bottom:1px solid var(--line)}
   body.t-presets .stage,body.t-edit .stage,body.t-lut .stage{position:sticky;top:52px;z-index:4}
-  body.t-camera .stage,body.pv-min:not(.t-shoot) .stage{display:none}
+  body.t-camera .stage,body.t-import .stage,body.pv-min:not(.t-shoot) .stage{display:none}
   .work .stage .pv{height:30vh}
   body.t-shoot .work .stage .pv{height:55vh}
   .tools{flex-wrap:nowrap;gap:6px}
@@ -148,6 +148,7 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
     <button data-tab="edit">Настройки</button>
     <button data-tab="lut">LUT</button>
     <button data-tab="camera">Камера</button>
+    <button data-tab="import" class="hid" id="tabImport">Импорт</button>
   </div>
 
 <style>
@@ -311,6 +312,21 @@ td button{min-height:30px;padding:0 8px;font-size:12px}
       <button id="lutDelCat">Удалить категорию</button>
     </div>
     <p class="mute" style="font-size:12px;margin:12px 0 0">Справа на фото — точный вид LUT. Камера не принимает LUT для фото, поэтому «Сделать пресет» подбирает ближайший рецепт Fujifilm и показывает сходство. Категории — папки, из которых добавлены файлы. На планшете удобнее добавить всю библиотеку одним ZIP-архивом.</p>
+  </div>
+
+  <div class="pane hid" id="pane-import">
+    <p id="imStatus" style="margin:0 0 4px;font-size:14px">Снимки JPEG с камеры по Wi-Fi — в выбранную папку.</p>
+    <progress id="imBar" class="hid" max="1" value="0" style="width:100%"></progress>
+    <div class="fl" style="margin-top:10px">Папка для снимков
+      <div class="row" style="margin-top:4px;align-items:center"><span id="imFolder" style="flex:1;word-break:break-all">не выбрана</span><button id="imPick">Выбрать папку</button></div>
+    </div>
+    <div class="row"><button id="imGo" class="rec">Подключиться и скачать</button></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:14px"><input type="checkbox" id="imWatch"> Оставаться на связи и скачивать новые снимки сразу</label>
+    <div class="fl" style="margin-top:10px">Адрес камеры
+      <input id="imHost" inputmode="decimal" autocomplete="off" placeholder="192.168.0.1">
+    </div>
+    <div class="row"><button id="imReset">Сбросить список скачанного</button></div>
+    <p class="mute" style="font-size:12px;margin:14px 0 0">Скачиваются только JPEG в полном размере, RAW остаются на карте. Уже скачанные снимки пропускаются. Как подключить: на камере включите беспроводную связь со смартфоном; подключите телефон к Wi-Fi камеры (сеть FUJIFILM-X-H2-…), затем нажмите «Подключиться и скачать» и, если камера спросит, подтвердите на ней. Приложение FUJIFILM XApp в это время должно быть закрыто.</p>
   </div>
 
   <div class="pane hid" id="pane-camera">

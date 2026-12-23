@@ -17,6 +17,7 @@ import LEICA_RECIPES from './leica-recipes.json'
 import { listLuts, getLut, deleteLuts, importFiles, type LutMeta } from './lutlib.ts'
 import { MENU, type MItem } from './menu.ts'
 import { drawReference } from './refimg.ts'
+import { importSupported, initImporter } from './importer.ts'
 import { initPhotos, getRef, setOwn, makeGlobal, removeOwn, copyOwn } from './photos.ts'
 
 // ---------- данные ----------
@@ -188,7 +189,7 @@ document.querySelector('.tabs')!.addEventListener('click', e => {
 })
 function showTab(t: string) {
   document.querySelectorAll<HTMLElement>('.tabs [data-tab]').forEach(x => x.classList.toggle('on', x.dataset.tab === t))
-  for (const n of ['shoot', 'presets', 'edit', 'lut', 'camera']) { $('pane-' + n).classList.toggle('hid', n !== t); document.body.classList.toggle('t-' + n, n === t) }
+  for (const n of ['shoot', 'presets', 'edit', 'lut', 'camera', 'import']) { $('pane-' + n).classList.toggle('hid', n !== t); document.body.classList.toggle('t-' + n, n === t) }
   if (matchMedia('(max-width:899px)').matches) window.scrollTo(0, 0)
   if (t === 'shoot') enterShoot(); else if (shootMode) leaveShoot()
   const wasLut = !!lutShown
@@ -1163,4 +1164,5 @@ if (schemeOutdated) {
     selId = lib[0].id; saveLib(); thumbSrc = null; renderList(); renderEditor(); void loadPreviewSource()
   })()
 }
+if (importSupported()) { $('tabImport').classList.remove('hid'); initImporter({ $, esc, info, modal, log }) }
 log('Приложение готово. WebUSB: ' + (USBTransport.isSupported() ? 'доступен' : 'недоступен'))

@@ -20,6 +20,15 @@ contextBridge.exposeInMainWorld('MyFujiApp', {
   saveFile: (name, _mime, base64) => { ipcRenderer.invoke('app:saveFile', name, base64) },
 })
 
+contextBridge.exposeInMainWorld('MyFujiFolder', {
+  pick: () => ipcRenderer.invoke('folder:pick'),
+  name: () => ipcRenderer.invoke('folder:name'),
+  list: () => ipcRenderer.invoke('folder:list'),
+  begin: name => ipcRenderer.invoke('folder:begin', name),
+  append: (token, data) => ipcRenderer.invoke('folder:append', token, data),
+  end: token => ipcRenderer.invoke('folder:end', token),
+})
+
 // Windows: USB through the system camera driver
 if (process.platform === 'win32') {
   contextBridge.exposeInMainWorld('MyFujiWpd', {

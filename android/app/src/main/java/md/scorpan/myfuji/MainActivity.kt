@@ -34,6 +34,18 @@ class MainActivity : AppCompatActivity() {
         cb.onReceiveValue(if (r.resultCode == RESULT_OK && uris.isNotEmpty()) uris.toTypedArray() else null)
     }
 
+    private var folderCallback: ((Uri?) -> Unit)? = null
+    private val pickTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val cb = folderCallback; folderCallback = null
+        cb?.invoke(uri)
+    }
+
+    /** Lets the user choose a folder (Storage Access Framework). */
+    fun pickFolder(cb: (Uri?) -> Unit) = runOnUiThread {
+        folderCallback = cb
+        try { pickTree.launch(null) } catch (e: Exception) { folderCallback = null; cb(null) }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

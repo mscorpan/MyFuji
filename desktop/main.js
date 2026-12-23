@@ -1,5 +1,5 @@
 // MyFuji desktop (Windows): the same web app, plus TCP for Wi-Fi tethering and auto-update.
-const { app, BrowserWindow, ipcMain, protocol, net: enet, session, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, protocol, net: enet, session, shell, dialog } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
@@ -44,6 +44,30 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => app.quit())
 
 // ---- app helpers ----
+// ── Folder for pictures downloaded over Wi-Fi ──
+const folderCfg = () => path.join(app.getPath('userData'), 'import-folder.txt')
+const folderGet = () => { try { const p = fs.readFileSync(folderCfg(), 'utf8').trim(); return p && fs.existsSync(p) ? p : '' } catch { return '' } }
+const writers = new Map()
+let wseq = 0
+ipcMain.handle('folder:pick', async e => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { properties: ['openDirectory', 'createDirectory'], defaultPath: folderGet() || undefined })
+  if (r.canceled || !r.filePaths[0]) return folderGet()
+  fs.writeFileSync(folderCfg(), r.filePaths[0]); return r.filePaths[0]
+})
+ipcMain.handle('folder:name', () => folderGet())
+ipcMain.handle('folder:list', () => { const d = folderGet(); try { return d ? fs.readdirSync(d) : [] } catch { return [] } })
+ipcMain.handle('folder:begin', (_e, name) => {
+  const d = folderGet(); if (!d) return ''
+  const safe = path.basename(String(name)).replace(/[<>:"/\\|?*]/g, '_')
+  const final = path.join(d, safe), tmp = final + '.part'
+  const id = 'w' + (++wseq); writers.set(id, { fd: fs.openSync(tmp, 'w'), tmp, final }); return id
+})
+ipcMain.handle('folder:append', (_e, id, data) => { const w = writers.get(id); if (!w) return false; fs.writeSync(w.fd, Buffer.from(data)); return true })
+ipcMain.handle('folder:end', (_e, id) => {
+  const w = writers.get(id); if (!w) return false
+  writers.delete(id); fs.closeSync(w.fd); fs.renameSync(w.tmp, w.final); return true
+})
+
 ipcMain.on('app:version', e => { e.returnValue = app.getVersion() })
 ipcMain.handle('app:checkUpdates', async () => {
   try {
