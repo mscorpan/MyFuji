@@ -96,13 +96,17 @@ export class WifiDevice {
   async connect(): Promise<void> {
     const deadline = Date.now() + 60_000
     let lastErr = ''
+    // the Fujifilm command port is 55740; X-H2 announces 15740 (another protocol) — try both
+    const ports = [...new Set([PORT_CMD, this.port])]
+    let pi = 0
     while (Date.now() < deadline) {
+      this.port = ports[pi++ % ports.length]
       try { this.sock = await this.net.open(this.host, this.port, 'stream', 5000) } catch (e) {
-        // after discovery the camera needs a few seconds to open its command port
         lastErr = String((e as Error).message ?? e)
-        this.log(`Wi-Fi: ${this.host}:${this.port} ещё не отвечает, повтор`)
-        await new Promise(r => setTimeout(r, 1500)); continue
+        this.log(`Wi-Fi: ${this.host}:${this.port} не отвечает, повтор`)
+        await new Promise(r => setTimeout(r, 1000)); continue
       }
+      try {
       const req = new Uint8Array(82)
       const v = new DataView(req.buffer)
       v.setUint32(0, 82, true); v.setUint32(4, 1, true); v.setUint32(8, 0x8f53e4f2, true)
@@ -123,6 +127,7 @@ export class WifiDevice {
         return
       }
       lastErr = type === 5 ? 'камера отклонила подключение' : `неожиданный ответ ${type} (длина ${len}): ${Array.from(rest.subarray(0, 24)).map(b => b.toString(16).padStart(2, '0')).join(' ')}`
+      } catch (e) { lastErr = `${this.port}: ${String((e as Error).message ?? e)}` }
       this.log('Wi-Fi init: ' + lastErr + ', retry')
       await this.net.close(this.sock).catch(() => {})
       await new Promise(r => setTimeout(r, 1500))
