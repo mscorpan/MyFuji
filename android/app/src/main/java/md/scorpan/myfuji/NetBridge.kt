@@ -123,24 +123,38 @@ class NetBridge(private val act: MainActivity) {
     }
 
     /** Tries every address of the current Wi-Fi /24 network on the port. */
+    /** Scans every local /24 IPv4 network: Wi-Fi client and this phone's own hotspot (ap0/swlan0). */
     private fun scan(port: Int, timeout: Int): String {
-        val cm = act.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val lp: LinkProperties = cm.getLinkProperties(cm.activeNetwork) ?: return "[]"
-        val me = lp.linkAddresses.map { it.address }.firstOrNull { it is Inet4Address } ?: return "[]"
-        val b = me.address
-        val prefix = "${b[0].toInt() and 0xFF}.${b[1].toInt() and 0xFF}.${b[2].toInt() and 0xFF}."
-        val ex = Executors.newFixedThreadPool(48)
+        val mine = mutableSetOf<String>()
+        val prefixes = linkedSetOf<String>()
+        try {
+            val cm = act.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val lp: LinkProperties? = cm.getLinkProperties(cm.activeNetwork)
+            lp?.linkAddresses?.map { it.address }?.filterIsInstance<Inet4Address>()?.forEach { mine.add(it.hostAddress ?: ""); prefixes.add(pre(it)) }
+        } catch (_: Exception) { }
+        try {
+            for (ni in java.net.NetworkInterface.getNetworkInterfaces()) {
+                if (!ni.isUp || ni.isLoopback) continue
+                for (a in ni.inetAddresses) if (a is Inet4Address && a.isSiteLocalAddress) { mine.add(a.hostAddress ?: ""); prefixes.add(pre(a)) }
+            }
+        } catch (_: Exception) { }
+        val ex = Executors.newFixedThreadPool(64)
         val found = java.util.Collections.synchronizedList(mutableListOf<String>())
-        for (i in 1..254) {
+        for (prefix in prefixes) for (i in 1..254) {
             val h = prefix + i
-            if (h == me.hostAddress) continue
+            if (h in mine) continue
             ex.execute {
                 try { Socket().use { it.connect(InetSocketAddress(h, port), timeout); found.add(h) } } catch (_: Exception) {}
             }
         }
         ex.shutdown()
-        ex.awaitTermination(30, TimeUnit.SECONDS)
-        return JSONArray(found.sorted()).toString()
+        ex.awaitTermination(45, TimeUnit.SECONDS)
+        return JSONArray(found.distinct().sorted()).toString()
+    }
+
+    private fun pre(a: Inet4Address): String {
+        val b = a.address
+        return "${b[0].toInt() and 0xFF}.${b[1].toInt() and 0xFF}.${b[2].toInt() and 0xFF}."
     }
 
     fun release() {
