@@ -118,9 +118,9 @@ aside{display:flex;flex-direction:column;min-height:0;background:var(--p1);borde
   body.t-camera .stage,body.t-import .stage,body.pv-min:not(.t-shoot) .stage{display:none}
   .work .stage .pv{height:30vh}
   body.t-shoot .work .stage .pv{height:55vh}
-  .tools{flex-wrap:nowrap;gap:6px}
-  .tools input[type=range]{flex:1 1 80px;min-width:60px}
-  .tools button{min-height:32px;font-size:12px;padding:0 8px;white-space:nowrap}
+  .tools{flex-wrap:wrap;gap:6px}
+  .tools input[type=range]{flex:1 1 100%;min-width:0}
+  .tools button{min-height:34px;font-size:12px;padding:0 10px;white-space:nowrap;flex:1 1 auto}
   #pvNote{display:none}
   .mobonly{display:inline-flex}
   body.t-camera .cur .mobonly,body.t-shoot .cur .mobonly{display:none}
