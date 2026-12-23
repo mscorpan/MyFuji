@@ -16,6 +16,8 @@ export interface NetApi {
   close(sock: string): Promise<void>
   /** hosts in the local network that accept connections on the port */
   scan(port: number, timeoutMs: number): Promise<string[]>
+  /** Fujifilm wireless tether discovery: waits until the camera announces itself, returns its command address */
+  invite?(timeoutMs: number): Promise<{ ip: string; port: number; name: string }>
 }
 
 declare global {
@@ -59,6 +61,7 @@ function androidNet(): NetApi | null {
     latest: async s => { const b = await call<string>('latest', [s]); return b ? b64d(b) : null },
     close: async s => { await call('close', [s]) },
     scan: (p, t) => call<string[]>('scan', [p, t]),
+    invite: t => call<{ ip: string; port: number; name: string }>('invite', [t]),
   }
 }
 
@@ -85,14 +88,14 @@ export class WifiDevice {
   configuration = { interfaces: [{ alternate: { endpoints: [
     { endpointNumber: 1, direction: 'in', type: 'bulk' }, { endpointNumber: 2, direction: 'out', type: 'bulk' }] } }] }
   private sock = ''
-  constructor(public net: NetApi, public host: string, private log: (s: string) => void) {}
+  constructor(public net: NetApi, public host: string, private log: (s: string) => void, private port = PORT_CMD) {}
 
   /** TCP connect + Fujifilm init handshake. The camera may ask to confirm the connection on its screen. */
   async connect(): Promise<void> {
     const deadline = Date.now() + 60_000
     let lastErr = ''
     while (Date.now() < deadline) {
-      this.sock = await this.net.open(this.host, PORT_CMD, 'stream', 5000)
+      this.sock = await this.net.open(this.host, this.port, 'stream', 5000)
       const req = new Uint8Array(82)
       const v = new DataView(req.buffer)
       v.setUint32(0, 82, true); v.setUint32(4, 1, true); v.setUint32(8, 0x8f53e4f2, true)

@@ -537,23 +537,47 @@ $('btnConnect').onclick = async () => {
     let host = ''; try { host = localStorage.getItem(K) ?? '' } catch { /* ignore */ }
     const how = await modal('Подключение камеры', `<p><b>USB</b> — кабелем. <b>Wi-Fi</b> — камера в режиме беспроводной съёмки с привязкой, в той же сети, что и это устройство.</p>
       <div class="fl">IP-адрес камеры (для Wi-Fi)<input id="wfHost" value="${esc(host)}" placeholder="например 192.168.1.50" inputmode="decimal" autocomplete="off"></div>
-      <p class="mute" id="wfScan" style="font-size:12px">Не знаете адрес — нажмите «Найти камеру».</p>`,
+      <p class="mute" id="wfScan" style="font-size:12px">Адрес можно не вводить: нажмите «Найти камеру» — приложение дождётся, пока камера сама к нему подключится.</p>`,
       [{ label: 'Отмена', value: '' }, { label: 'Найти камеру', value: 'scan' }, { label: 'Wi-Fi', value: 'wifi' }, { label: 'USB', primary: true, value: 'usb' }])
     let ip = ($<HTMLInputElement>('wfHost')?.value ?? '').trim()
     if (!how) return
-    if (how === 'scan') {
-      setBusy(true, 'Поиск камеры в сети…')
-      const found = await netApi()!.scan(55740, 400).catch(() => [] as string[])
+    const net = netApi()!
+    let port = 55740
+    const waitCam = async (): Promise<boolean> => {
+      setBusy(true, 'Жду камеру… На камере выберите профиль подключения «съёмка с привязкой» по Wi-Fi. Телефон и камера — в одной сети (можно точка доступа телефона).')
+      const r = await net.invite!(90_000).catch(e => ({ error: String((e as Error).message ?? e) }))
       setBusy(false)
-      if (!found.length) return info('Камера не найдена', '<p>В сети нет камеры, принимающей подключение. Проверьте, что камера в режиме беспроводной съёмки с привязкой и подключена к той же сети Wi-Fi.</p>')
-      ip = found[0]
-      if (!await ask('Найдена камера', `<p>${found.map(esc).join(', ')}</p><p>Подключиться к ${esc(ip)}?</p>`, 'Подключить')) return
+      if ('error' in r) { void info('Камера не ответила', `<p>${esc(r.error)}</p><p class="mute">Проверьте, что камера подключена к той же сети Wi-Fi и на ней выбран профиль съёмки с привязкой по беспроводной сети.</p>`); return false }
+      ip = r.ip; port = r.port || 55740
+      log(`Wi-Fi: камера ${r.name || ''} ${ip}:${port}`)
+      return true
+    }
+    if (how === 'scan') {
+      if (net.invite) { if (!await waitCam()) return }
+      else {
+        setBusy(true, 'Поиск камеры в сети…')
+        const found = await net.scan(55740, 400).catch(() => [] as string[])
+        setBusy(false)
+        if (!found.length) return info('Камера не найдена', '<p>В сети нет камеры, принимающей подключение. Проверьте, что камера в режиме беспроводной съёмки с привязкой и подключена к той же сети Wi-Fi.</p>')
+        ip = found[0]
+        if (!await ask('Найдена камера', `<p>${found.map(esc).join(', ')}</p><p>Подключиться к ${esc(ip)}?</p>`, 'Подключить')) return
+      }
     } else if (how === 'usb') { ip = '' }
     if (how !== 'usb') {
-      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return info('Нужен IP-адрес', '<p>Введите IP-адрес камеры или нажмите «Найти камеру».</p>')
+      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+        if (net.invite) { if (!await waitCam()) return }
+        else return info('Нужен IP-адрес', '<p>Введите IP-адрес камеры или нажмите «Найти камеру».</p>')
+      }
       try { localStorage.setItem(K, ip) } catch { /* ignore */ }
       setBusy(true, 'Подключение по Wi-Fi… Если камера спросит — подтвердите на ней.')
-      const r = await cam.connectWifi(netApi()!, ip).catch(e => ({ ok: false as const, error: String(e) }))
+      let r = await cam.connectWifi(net, ip, port).catch(e => ({ ok: false as const, error: String(e) }))
+      if (!r.ok && /refused|ECONNREFUSED/i.test(r.error) && net.invite) {
+        setBusy(false)
+        if (await waitCam()) {
+          setBusy(true, 'Подключение по Wi-Fi… Если камера спросит — подтвердите на ней.')
+          r = await cam.connectWifi(net, ip, port).catch(e => ({ ok: false as const, error: String(e) }))
+        }
+      }
       camText(); setBusy(false)
       if (!r.ok) return info('Не удалось подключиться по Wi-Fi', `<p>${esc(r.error)}</p><p class="mute">Камера включена, в режиме беспроводной съёмки с привязкой, в той же сети; адрес ${esc(ip)}.</p>`)
       showTab('shoot')

@@ -203,8 +203,8 @@ export class FujiCamera {
   get isWifi(): boolean { return this.transport.wifi }
 
   /** Connect over Wi-Fi (camera in wireless tether mode). */
-  async connectWifi(net: NetApi, host: string): Promise<{ ok: true } | { ok: false, error: string }> {
-    const dev = new WifiDevice(net, host, this.log)
+  async connectWifi(net: NetApi, host: string, port = 55740): Promise<{ ok: true } | { ok: false, error: string }> {
+    const dev = new WifiDevice(net, host, this.log, port)
     try { await dev.connect() } catch (e) { return { ok: false, error: String((e as Error).message ?? e) } }
     this.transport.attachWifi(dev)
     if (!await this.openSession()) { await this.transport.disconnect(); return { ok: false, error: 'OpenSession' } }

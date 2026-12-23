@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('MyFujiNet', {
   latest: sock => ipcRenderer.invoke('net:latest', sock),
   close: sock => ipcRenderer.invoke('net:close', sock),
   scan: (port, timeout) => ipcRenderer.invoke('net:scan', port, timeout),
+  invite: timeout => ipcRenderer.invoke('net:invite', timeout),
 })
 
 contextBridge.exposeInMainWorld('MyFujiApp', {

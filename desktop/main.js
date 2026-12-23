@@ -138,6 +138,50 @@ ipcMain.handle('net:latest', (_e, id) => {
   const l = c.latest; c.latest = null; return new Uint8Array(l)
 })
 ipcMain.handle('net:close', (_e, id) => { const c = conns.get(id); if (c) { conns.delete(id); c.s.destroy() } return true })
+// Fujifilm wireless tether discovery (libfuji discovery.c): UDP "PCSS/1.0" broadcast to 51562,
+// the camera connects to our TCP 51560 and tells where its command port is.
+ipcMain.handle('net:invite', (_e, timeout) => new Promise((resolve, reject) => {
+  const dgram = require('dgram')
+  const locals = []
+  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal) locals.push(a.address)
+  const socks = []
+  let timer, tick
+  const server = tcp.createServer(c => {
+    let buf = ''
+    c.setEncoding('latin1')
+    c.on('data', d => {
+      buf += d
+      c.end('HTTP/1.1 200 OK\r\n\r\n')
+      const f = k => (new RegExp('^\\s*' + k + '\\s*:\\s*(\\S+)', 'im').exec(buf) || [])[1]
+      finish(null, { ip: f('DSC') || c.remoteAddress.replace(/^::ffff:/, ''), port: Number(f('DSCPORT')) || 55740, name: f('CAMERANAME') || '' })
+    })
+    c.on('error', () => {})
+  })
+  const finish = (err, v) => {
+    clearTimeout(timer); clearInterval(tick)
+    for (const [s] of socks) try { s.close() } catch {}
+    try { server.close() } catch {}
+    err ? reject(err) : resolve(v)
+  }
+  server.on('error', e => finish(e))
+  server.listen(51560, () => {
+    for (const ip of locals) {
+      const s = dgram.createSocket('udp4')
+      s.on('error', () => {})
+      s.bind(0, ip, () => { try { s.setBroadcast(true) } catch {} })
+      socks.push([s, ip])
+    }
+    const send = () => {
+      for (const [s, ip] of socks) {
+        const msg = Buffer.from(`DISCOVERY * HTTP/1.1\r\nHOST: ${ip}\r\nMX: 5\r\nSERVICE: PCSS/1.0\r\n`)
+        for (const dst of [ip.replace(/\.\d+$/, '.255'), '255.255.255.255']) s.send(msg, 51562, dst, () => {})
+      }
+    }
+    send(); tick = setInterval(send, 1000)
+    timer = setTimeout(() => finish(new Error('камера не ответила')), timeout || 60000)
+  })
+}))
+
 ipcMain.handle('net:scan', async (_e, port, timeout) => {
   const found = []
   const nets = Object.values(os.networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal)

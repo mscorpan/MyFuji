@@ -49,6 +49,7 @@ class NetBridge(private val act: MainActivity) {
                     "latest" -> JSONObject.quote(latest(a.getString(0)))
                     "close" -> { close(a.getString(0)); "true" }
                     "scan" -> scan(a.getInt(0), a.getInt(1))
+                    "invite" -> invite(a.getInt(0))
                     else -> throw IllegalArgumentException("unknown $method")
                 }
                 reply(id, true, r)
@@ -150,6 +151,66 @@ class NetBridge(private val act: MainActivity) {
         ex.shutdown()
         ex.awaitTermination(45, TimeUnit.SECONDS)
         return JSONArray(found.distinct().sorted()).toString()
+    }
+
+    @Volatile private var inviteServer: java.net.ServerSocket? = null
+
+    /**
+     * Fujifilm wireless tether discovery (libfuji discovery.c): announce "PCSS/1.0" by UDP broadcast
+     * on port 51562 and wait for the camera to connect to TCP 51560. The camera says where its
+     * command port is (DSC/DSCPORT); we answer 200 OK and then connect to it as usual.
+     */
+    private fun invite(timeoutMs: Int): String {
+        try { inviteServer?.close() } catch (_: Exception) { }
+        val locals = mutableListOf<Inet4Address>()
+        for (ni in java.net.NetworkInterface.getNetworkInterfaces()) {
+            if (!ni.isUp || ni.isLoopback) continue
+            for (a in ni.inetAddresses) if (a is Inet4Address && a.isSiteLocalAddress) locals.add(a)
+        }
+        if (locals.isEmpty()) throw IllegalStateException("нет локальной сети")
+        val server = java.net.ServerSocket()
+        server.reuseAddress = true
+        server.bind(InetSocketAddress(51560))
+        inviteServer = server
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sender = Thread {
+            val socks = locals.mapNotNull { la ->
+                try { java.net.DatagramSocket(InetSocketAddress(la, 0)).apply { broadcast = true } to la } catch (_: Exception) { null }
+            }
+            try {
+                while (!stop.get()) {
+                    for ((ds, la) in socks) {
+                        val msg = "DISCOVERY * HTTP/1.1\r\nHOST: ${la.hostAddress}\r\nMX: 5\r\nSERVICE: PCSS/1.0\r\n".toByteArray()
+                        for (dst in listOf(pre(la) + "255", "255.255.255.255")) {
+                            try { ds.send(java.net.DatagramPacket(msg, msg.size, java.net.InetAddress.getByName(dst), 51562)) } catch (_: Exception) { }
+                        }
+                    }
+                    Thread.sleep(1000)
+                }
+            } catch (_: Exception) { } finally { socks.forEach { it.first.close() } }
+        }.apply { isDaemon = true; start() }
+        try {
+            server.soTimeout = timeoutMs
+            server.accept().use { c ->
+                c.soTimeout = 5000
+                val buf = ByteArray(2048)
+                val n = c.getInputStream().read(buf)
+                val text = if (n > 0) String(buf, 0, n) else ""
+                c.getOutputStream().write("HTTP/1.1 200 OK\r\n\r\n".toByteArray()); c.getOutputStream().flush()
+                fun field(k: String) = Regex("(?im)^\\s*$k\\s*:\\s*(\\S+)").find(text)?.groupValues?.get(1)
+                val ip = field("DSC") ?: c.inetAddress.hostAddress ?: ""
+                val port = field("DSCPORT")?.toIntOrNull() ?: 55740
+                val name = field("CAMERANAME") ?: ""
+                return JSONObject().put("ip", ip).put("port", port).put("name", name).put("raw", text.take(400)).toString()
+            }
+        } catch (e: java.net.SocketTimeoutException) {
+            throw IllegalStateException("камера не ответила")
+        } finally {
+            stop.set(true)
+            try { server.close() } catch (_: Exception) { }
+            inviteServer = null
+            sender.interrupt()
+        }
     }
 
     private fun pre(a: Inet4Address): String {
