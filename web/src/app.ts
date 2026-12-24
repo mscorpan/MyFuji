@@ -189,13 +189,28 @@ document.querySelector('.tabs')!.addEventListener('click', e => {
 })
 function showTab(t: string) {
   document.querySelectorAll<HTMLElement>('.tabs [data-tab]').forEach(x => x.classList.toggle('on', x.dataset.tab === t))
-  for (const n of ['shoot', 'presets', 'edit', 'lut', 'camera', 'import']) { $('pane-' + n).classList.toggle('hid', n !== t); document.body.classList.toggle('t-' + n, n === t) }
+  for (const n of ['shoot', 'presets', 'edit', 'camera', 'import']) { $('pane-' + n).classList.toggle('hid', n !== t); document.body.classList.toggle('t-' + n, n === t) }
   if (matchMedia('(max-width:899px)').matches) window.scrollTo(0, 0)
   if (t === 'shoot') enterShoot(); else if (shootMode) leaveShoot()
+  syncSrcPreview(t === 'presets')
+}
+
+/** «Пресеты» has three sources: own presets, the Leica collection and the LUT library. */
+let presSrc: 'mine' | 'leica' | 'lut' = 'mine'
+function syncSrcPreview(onPresets: boolean) {
   const wasLut = !!lutShown
-  if (t === 'lut') { void lutRefresh(); if (lutSelId) void getLut(lutSelId).then(l => { lutShown = l; renderPreview() }) }
+  if (onPresets && presSrc === 'lut') { void lutRefresh(); if (lutSelId) void getLut(lutSelId).then(l => { lutShown = l; renderPreview() }) }
   else { lutShown = null; if (wasLut) renderPreview() }
 }
+$('srcSeg').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-src]')
+  if (!b) return
+  presSrc = b.dataset.src as typeof presSrc
+  document.querySelectorAll<HTMLElement>('#srcSeg [data-src]').forEach(x => x.classList.toggle('on', x === b))
+  for (const n of ['mine', 'leica', 'lut']) $('src-' + n).classList.toggle('hid', n !== presSrc)
+  if (presSrc !== 'leica' && collSel) { collSel = null; document.querySelectorAll('#collList .card').forEach(x => x.classList.remove('on')); $<HTMLButtonElement>('collAssign').disabled = true; renderPreview() }
+  syncSrcPreview(true)
+})
 
 type NumKey = keyof PresetUIValues
 const RANGES: [string, NumKey][] = [
@@ -688,7 +703,7 @@ $('slots').addEventListener('click', e => {
   if (!b) return
   const s = slotData.find(x => x.slot === Number(b.dataset.imp))!
   const p: Preset = { id: uid(), name: cleanName(s.name) || 'C' + s.slot, slot: s.slot, note: 'Импорт из камеры ' + stamp(), values: translatePresetToUI(s.settings) }
-  lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor(); void loadPreviewSource(); showTab('presets')
+  lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor(); void loadPreviewSource(); (document.querySelector('#srcSeg [data-src=mine]') as HTMLElement).click(); showTab('presets')
 })
 
 // точный просмотр: RAF → процессор камеры

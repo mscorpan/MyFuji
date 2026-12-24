@@ -115,7 +115,7 @@ body.t-import .cur{display:none}
   header{position:sticky;top:0;z-index:5;min-height:52px}
   .work{display:block}
   .stage{background:var(--bg);border-bottom:1px solid var(--line)}
-  body.t-presets .stage,body.t-edit .stage,body.t-lut .stage{position:sticky;top:52px;z-index:4}
+  body.t-presets .stage,body.t-edit .stage{position:sticky;top:52px;z-index:4}
   body.t-camera .stage,body.t-import .stage,body.pv-min:not(.t-shoot) .stage{display:none}
   .work .stage .pv{height:30vh}
   body.t-shoot .work .stage .pv{height:55vh}
@@ -147,7 +147,6 @@ body.t-import .cur{display:none}
     <button data-tab="shoot">Съёмка</button>
     <button data-tab="presets" class="on">Пресеты</button>
     <button data-tab="edit">Настройки</button>
-    <button data-tab="lut">LUT</button>
     <button data-tab="camera">Камера</button>
     <button data-tab="import" class="hid" id="tabImport">Импорт</button>
   </div>
@@ -187,6 +186,8 @@ body.t-import .cur{display:none}
   </div>
 
   <div class="pane" id="pane-presets">
+    <div class="seg" id="srcSeg"><button data-src="mine" class="on">Мои</button><button data-src="leica">Leica</button><button data-src="lut">LUT</button></div>
+    <div id="src-mine">
     <div class="grid2" id="presetList"></div>
     <div class="row">
       <button id="pWrite" class="rec">Записать в камеру</button>
@@ -205,16 +206,39 @@ body.t-import .cur{display:none}
       <button id="btnImport">Открыть файл</button>
     </div>
     <p class="mute" style="font-size:12px;margin:12px 0 0">Пресеты здесь — библиотека приложения. В камеру попадает только то, что записано кнопкой «Записать в камеру». Номер слота (C1–C7) меняется во вкладке «Настройки». «Дублировать» создаёт копию в библиотеке, камеру не трогает.</p>
-    <details id="collBox" open style="margin-top:18px">
-      <summary style="cursor:pointer;font-weight:600;padding:6px 0">Коллекция Leica <span class="mute" style="font-weight:400">(20, в духе Leica Looks)</span></summary>
-      <div class="seg" id="collView" style="margin-top:10px"><button data-v="cam" class="on">Как в камере</button><button data-v="lut">Оригинал LUT</button></div>
+    </div>
+    <div id="src-leica" class="hid">
+      <p class="mute" style="font-size:12px;margin:0 0 8px">20 стилей в духе Leica Looks.</p>
+      <div class="seg" id="collView"><button data-v="cam" class="on">Как в камере</button><button data-v="lut">Оригинал LUT</button></div>
       <div class="grid2" id="collList"></div>
       <div class="row" id="collActs">
         <select id="collSlot" style="flex:0 0 90px"></select>
         <button id="collAssign" class="rec" disabled>Назначить на слот</button>
       </div>
       <p class="mute" id="collHint" style="font-size:12px;margin:8px 0 0">Выберите стиль, чтобы увидеть его на эталонном фото. «Как в камере» — ближайший рецепт Fujifilm, который будет записан; «Оригинал LUT» — целевой вид.</p>
-    </details>
+    </div>
+    <div id="src-lut" class="hid">
+    <div class="row" style="margin-top:0">
+      <button id="lutAddDir">Добавить папку</button>
+      <button id="lutAddFiles">Добавить файлы / ZIP</button>
+    </div>
+    <input type="file" id="lutDirIn" webkitdirectory multiple class="hid">
+    <input type="file" id="lutFilesIn" multiple accept=".cube,.CUBE,.zip,.ZIP" class="hid">
+    <div class="lutf">
+      <select id="lutCat"></select>
+      <input id="lutQ" type="search" placeholder="Поиск">
+    </div>
+    <p class="mute" id="lutCount" style="font-size:12px;margin:8px 0"></p>
+    <div class="grid2" id="lutList"></div>
+    <div class="row" id="lutActs">
+      <button id="lutMake" class="rec" disabled>Сделать пресет из LUT</button>
+    </div>
+    <div class="row">
+      <button id="lutDel" disabled>Удалить LUT</button>
+      <button id="lutDelCat">Удалить категорию</button>
+    </div>
+    <p class="mute" style="font-size:12px;margin:12px 0 0">Справа на фото — точный вид LUT. Камера не принимает LUT для фото, поэтому «Сделать пресет» подбирает ближайший рецепт Fujifilm и показывает сходство. Категории — папки, из которых добавлены файлы. На планшете удобнее добавить всю библиотеку одним ZIP-архивом.</p>
+    </div>
   </div>
 
 <style>
@@ -291,29 +315,6 @@ td.s{font-weight:700;width:2.6em}
 td button{min-height:30px;padding:0 8px;font-size:12px}
 .empty{color:var(--mute);margin:0}
 </style>
-  <div class="pane hid" id="pane-lut">
-    <div class="row" style="margin-top:0">
-      <button id="lutAddDir">Добавить папку</button>
-      <button id="lutAddFiles">Добавить файлы / ZIP</button>
-    </div>
-    <input type="file" id="lutDirIn" webkitdirectory multiple class="hid">
-    <input type="file" id="lutFilesIn" multiple accept=".cube,.CUBE,.zip,.ZIP" class="hid">
-    <div class="lutf">
-      <select id="lutCat"></select>
-      <input id="lutQ" type="search" placeholder="Поиск">
-    </div>
-    <p class="mute" id="lutCount" style="font-size:12px;margin:8px 0"></p>
-    <div class="grid2" id="lutList"></div>
-    <div class="row" id="lutActs">
-      <button id="lutMake" class="rec" disabled>Сделать пресет из LUT</button>
-    </div>
-    <div class="row">
-      <button id="lutDel" disabled>Удалить LUT</button>
-      <button id="lutDelCat">Удалить категорию</button>
-    </div>
-    <p class="mute" style="font-size:12px;margin:12px 0 0">Справа на фото — точный вид LUT. Камера не принимает LUT для фото, поэтому «Сделать пресет» подбирает ближайший рецепт Fujifilm и показывает сходство. Категории — папки, из которых добавлены файлы. На планшете удобнее добавить всю библиотеку одним ZIP-архивом.</p>
-  </div>
-
   <div class="pane hid" id="pane-import">
     <div id="imOff" class="imempty">
       <p>Подключите камеру кнопкой «Подключить» вверху — здесь появятся снимки с карты.</p>
