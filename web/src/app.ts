@@ -523,11 +523,44 @@ function setBusy(b: boolean, msg?: string) {
   updatePWrite()
   $('writeHint').textContent = msg ?? (!cam.connected ? 'Подключите камеру и прочитайте слоты.' : !slotData.length ? 'Перед записью прочитайте слоты.' : 'Перед записью создаётся резервная копия.')
 }
+let importer: { refresh: () => void } | null = null
+let lastConn = false
 function camText() {
+  if (cam.connected !== lastConn) { lastConn = cam.connected; importer?.refresh() }
   $('camStatus').classList.toggle('on', cam.connected)
   $('camText').textContent = cam.connected ? (cam.modelName || cam.deviceName) : 'Камера не подключена'
   $('btnConnect').textContent = cam.connected ? 'Отключить' : 'Подключить'
   $('btnConnect').classList.toggle('p', !cam.connected)
+}
+
+/** One place to choose how the camera is connected. */
+function chooseConnection(host: string): Promise<{ mode: '' | 'usb' | 'net' | 'direct'; ip: string }> {
+  const html = `<div class="conn">
+    <button data-m="usb">USB-кабель<small>Пресеты, меню, съёмка, импорт</small></button>
+    <button data-m="net">Wi-Fi: общая сеть<small>Камера и это устройство в одной сети — домашней или точке доступа телефона. Профиль камеры: съёмка с привязкой.</small></button>
+    <button data-m="direct">Wi-Fi камеры<small>Подключитесь к сети FUJIFILM-X-H2-… и включите на камере беспроводную связь со смартфоном. Для импорта снимков.</small></button>
+  </div>
+  <details style="margin-top:10px"><summary class="mute" style="font-size:13px">IP-адрес камеры вручную</summary>
+    <input id="wfHost" value="${esc(host)}" placeholder="не обязательно" inputmode="decimal" autocomplete="off" style="margin-top:8px"></details>`
+  return new Promise(res => {
+    void modal('Подключение камеры', html, [{ label: 'Отмена', value: '' }]).then(v => { if (!v) res({ mode: '', ip: '' }) })
+    $('dlgBody').querySelectorAll<HTMLButtonElement>('[data-m]').forEach(b => {
+      b.onclick = () => {
+        const ip = ($<HTMLInputElement>('wfHost')?.value ?? '').trim()
+        res({ mode: b.dataset.m as 'usb' | 'net' | 'direct', ip }); dlg.close()
+      }
+    })
+  })
+}
+
+/** Camera's own Wi-Fi (smartphone mode): browse and import pictures. */
+async function connectDirect(): Promise<void> {
+  setBusy(true, 'Подключение к Wi-Fi камеры… Если камера спросит — подтвердите на ней.')
+  const r = await cam.connectWifiImport(netApi()!, '192.168.0.1', () => setBusy(true, 'Подтвердите подключение на экране камеры…'))
+    .catch(e => ({ ok: false as const, error: String(e) }))
+  camText(); setBusy(false)
+  if (!r.ok) return void info('Не удалось подключиться', `<p>${esc(r.error)}</p><p class="mute">Устройство должно быть подключено к сети FUJIFILM-X-H2-…, на камере — беспроводная связь со смартфоном, приложение FUJIFILM XApp закрыто.</p>`)
+  showTab('import')
 }
 
 $('btnConnect').onclick = async () => {
@@ -535,12 +568,10 @@ $('btnConnect').onclick = async () => {
   if (hasWifi()) {
     const K = 'myfuji:wifiHost'
     let host = ''; try { host = localStorage.getItem(K) ?? '' } catch { /* ignore */ }
-    const how = await modal('Подключение камеры', `<p><b>USB</b> — кабелем. <b>Wi-Fi</b> — камера в режиме беспроводной съёмки с привязкой, в той же сети, что и это устройство.</p>
-      <div class="fl">IP-адрес камеры (для Wi-Fi)<input id="wfHost" value="${esc(host)}" placeholder="например 192.168.1.50" inputmode="decimal" autocomplete="off"></div>
-      <p class="mute" id="wfScan" style="font-size:12px">Адрес можно не вводить: нажмите «Найти камеру» — приложение дождётся, пока камера сама к нему подключится.</p>`,
-      [{ label: 'Отмена', value: '' }, { label: 'Найти камеру', value: 'scan' }, { label: 'Wi-Fi', value: 'wifi' }, { label: 'USB', primary: true, value: 'usb' }])
-    let ip = ($<HTMLInputElement>('wfHost')?.value ?? '').trim()
-    if (!how) return
+    const how = await chooseConnection(host)
+    let ip = how.ip
+    if (!how.mode) return
+    if (how.mode === 'direct') return connectDirect()
     const net = netApi()!
     let port = 55740
     const waitCam = async (): Promise<boolean> => {
@@ -552,7 +583,7 @@ $('btnConnect').onclick = async () => {
       log(`Wi-Fi: камера ${r.name || ''} ${ip}:${port}`); if (r.raw) log('Wi-Fi invite: ' + r.raw.replace(/\r?\n/g, ' | '))
       return true
     }
-    if (how === 'scan') {
+    if (how.mode === 'net' && !ip) {
       if (net.invite) { if (!await waitCam()) return }
       else {
         setBusy(true, 'Поиск камеры в сети…')
@@ -562,8 +593,8 @@ $('btnConnect').onclick = async () => {
         ip = found[0]
         if (!await ask('Найдена камера', `<p>${found.map(esc).join(', ')}</p><p>Подключиться к ${esc(ip)}?</p>`, 'Подключить')) return
       }
-    } else if (how === 'usb') { ip = '' }
-    if (how !== 'usb') {
+    }
+    if (how.mode === 'net') {
       if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
         if (net.invite) { if (!await waitCam()) return }
         else return info('Нужен IP-адрес', '<p>Введите IP-адрес камеры или нажмите «Найти камеру».</p>')
@@ -967,7 +998,6 @@ $('collAssign').onclick = async () => {
 }
 
 // ---------- библиотека LUT ----------
-$('btnLut').onclick = () => showTab('lut')
 if (isAndroidApp) $('lutAddDir').classList.add('hid')
 
 const lutThumbs = new Map<string, ImageData>()
@@ -1188,5 +1218,5 @@ if (schemeOutdated) {
     selId = lib[0].id; saveLib(); thumbSrc = null; renderList(); renderEditor(); void loadPreviewSource()
   })()
 }
-if (importSupported()) { $('tabImport').classList.remove('hid'); initImporter({ $, esc, info, modal, log }) }
+if (importSupported()) { $('tabImport').classList.remove('hid'); importer = initImporter({ $, cam, log }) }
 log('Приложение готово. WebUSB: ' + (USBTransport.isSupported() ? 'доступен' : 'недоступен'))

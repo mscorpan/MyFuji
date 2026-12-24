@@ -315,6 +315,7 @@ export class FujiCamera {
         if (c && typeof c.value === 'number') this.importCount = c.value
       }
       this.log(`Wi-Fi import: ${this.importCount} снимков на карте`)
+      this.inBrowse = true
       return { ok: true }
     } catch (e) {
       await this.transport.disconnect().catch(() => {})
@@ -366,6 +367,66 @@ export class FujiCamera {
         await onPart(g.data, off, size)
       }
       return { name, jpeg, ok }
+    })
+  }
+
+  // ── Picture browser used by the «Импорт» tab, over any connection ──
+  /** 'browse' = Wi-Fi image-transfer mode (handles are 1..N); otherwise plain PTP object handles. */
+  get browseMode(): boolean { return this.inBrowse }
+  private inBrowse = false
+
+  /** Picture handles, newest first. */
+  listObjects(): Promise<number[]> {
+    return this.enqueue('default', async () => {
+      if (this.inBrowse) {
+        await this.fujiEvents()
+        return Array.from({ length: this.importCount }, (_, i) => this.importCount - i)
+      }
+      const hs = await this.handles()
+      return hs.reverse()
+    })
+  }
+
+  /** Name, size, date and type of one picture. */
+  objInfo(h: number): Promise<{ name: string; size: number; date: string; jpeg: boolean; thumb: boolean } | null> {
+    return this.enqueue('default', async () => {
+      const oi = await this.transport.sendCommand(PTPOp.GetObjectInfo, [h], 15_000)
+      if (oi.code !== PTPResp.OK) return null
+      const r = new PTPReader(oi.data)
+      r.u32(); const fmt = r.u16(); r.u16(); const size = r.u32()
+      const tf = r.u16(); const ts = r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); r.u16(); r.u32(); r.u32()
+      const name = r.str(); let date = ''
+      try { date = r.str() } catch { /* optional */ }
+      if (fmt === 0x3001) return null // folder
+      return { name, size, date, jpeg: fmt === 0x3801 || /\.jpe?g$/i.test(name), thumb: tf !== 0 && ts > 0 }
+    })
+  }
+
+  /** Small JPEG preview of a picture (GetThumb). */
+  thumb(h: number): Promise<Uint8Array | null> {
+    return this.enqueue('default', async () => {
+      const t = await this.transport.sendCommand(0x100A, [h], 15_000)
+      return t.code === PTPResp.OK && t.data.length ? t.data : null
+    })
+  }
+
+  /** Full-size download in 1 MB parts. */
+  fetchObject(h: number, onPart: (part: Uint8Array, done: number, total: number) => Promise<void>): Promise<boolean> {
+    if (this.inBrowse) return this.importGet(h, onPart)
+    return this.enqueue('default', async () => {
+      const oi = await this.transport.sendCommand(PTPOp.GetObjectInfo, [h], 15_000)
+      if (oi.code !== PTPResp.OK) return false
+      const r = new PTPReader(oi.data); r.u32(); r.u16(); r.u16()
+      const size = r.u32()
+      let off = 0
+      while (off < size) {
+        const n = Math.min(0x100000, size - off)
+        const g = await this.transport.sendCommand(0x101B, [h, off, n], 60_000)
+        if (g.code !== PTPResp.OK || !g.data.length) return false
+        off += g.data.length
+        await onPart(g.data, off, size)
+      }
+      return size > 0
     })
   }
 
@@ -426,6 +487,7 @@ export class FujiCamera {
   /** Disconnect (close session + release USB). Cancels all pending queue items. */
   async disconnect(): Promise<void> {
     this.clearQueue()
+    this.inBrowse = false
     if (this.wifiPipes) { const w = this.wifiPipes; this.wifiPipes = null; await w.net.close(w.evt).catch(() => {}); await w.net.close(w.jpg).catch(() => {}) }
     if (this.liveTid && this.sessionOpen && !this.transport.wifi) await this.stopLiveNow()
     this.liveTid = 0; this.fpRange = null

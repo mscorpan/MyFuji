@@ -1,204 +1,180 @@
-// Tab «Импорт»: downloads JPEGs from the camera over Wi-Fi into a folder the user chose.
-// Works in the MyFuji Android app and the Windows app (both have sockets and file access).
+// Tab «Импорт»: browse the pictures on the connected camera, pick which JPEGs to copy
+// into a chosen folder, or let new shots copy themselves (Авто).
+// The connection itself is made only by the «Подключить» button in the header.
 
-import { FujiCamera } from './ptp/session.ts'
-import { netApi } from './net.ts'
+import type { FujiCamera } from './ptp/session.ts'
 import { folderApi } from './folder.ts'
 
 type Ui = {
   $: (id: string) => HTMLElement
-  esc: (s: string) => string
-  info: (t: string, h: string) => Promise<string>
-  modal: (t: string, h: string, b: { label: string; primary?: boolean; value: string }[]) => Promise<string>
+  cam: FujiCamera
   log: (m: string) => void
 }
 
 const K_DONE = 'myfuji:importDone'
-const K_HOST = 'myfuji:importHost'
-const K_WATCH = 'myfuji:importWatch'
+const K_AUTO = 'myfuji:importAuto'
+const PAGE = 48
 
-export function importSupported(): boolean { return !!netApi() && !!folderApi() }
+interface Tile { h: number; name: string; date: string; key: string; done: boolean; el: HTMLButtonElement }
 
-export function initImporter(ui: Ui): void {
-  const { $, esc, info, modal, log } = ui
+export function importSupported(): boolean { return !!folderApi() }
+
+export function initImporter(ui: Ui): { refresh: () => void } {
+  const { $, cam, log } = ui
   const fs = folderApi()!
-  const imp = new FujiCamera(log)
-  let running = false, stopReq = false
   let done = new Set<string>()
   try { done = new Set(JSON.parse(localStorage.getItem(K_DONE) || '[]')) } catch { /* empty */ }
   const saveDone = () => { try { localStorage.setItem(K_DONE, JSON.stringify([...done].slice(-20000))) } catch { /* full */ } }
 
+  let handles: number[] = []
+  let shown = 0
+  let tiles: Tile[] = []
+  const sel = new Set<number>()
+  let inFolder = new Set<string>()
+  let busy = false, gen = 0, autoTimer = 0
+  let folderName = ''
+
+  const grid = $('imGrid')
   const status = (t: string) => { $('imStatus').textContent = t }
-  const bar = (frac: number | null) => {
-    const b = $('imBar') as HTMLProgressElement
-    b.classList.toggle('hid', frac === null); if (frac !== null) b.value = frac
-  }
-  const watchBox = $('imWatch') as HTMLInputElement
-  watchBox.checked = localStorage.getItem(K_WATCH) !== '0'
-  watchBox.onchange = () => localStorage.setItem(K_WATCH, watchBox.checked ? '1' : '0')
-  ;($('imHost') as HTMLInputElement).value = localStorage.getItem(K_HOST) || '192.168.0.1'
-  const modeSel = $('imMode') as HTMLSelectElement
-  modeSel.value = localStorage.getItem('myfuji:importMode') || (netApi()!.invite ? 'ap' : 'direct')
-  if (!netApi()!.invite) modeSel.querySelector('option[value=ap]')?.remove()
-  const showMode = () => { $('imHostBox').classList.toggle('hid', modeSel.value === 'ap'); localStorage.setItem('myfuji:importMode', modeSel.value) }
-  modeSel.onchange = showMode; showMode()
+  const bar = (f: number | null) => { const b = $('imBar') as HTMLProgressElement; b.classList.toggle('hid', f === null); if (f !== null) b.value = f }
+  const auto = $('imAuto') as HTMLInputElement
+  auto.checked = localStorage.getItem(K_AUTO) === '1'
 
+  const updGo = () => {
+    const go = $('imGo') as HTMLButtonElement
+    go.textContent = sel.size ? `Импорт (${sel.size})` : 'Импорт'
+    go.disabled = busy || !sel.size
+  }
   const showFolder = async () => {
-    const n = await fs.name()
-    $('imFolder').textContent = n || 'не выбрана'
-    $('imGo').toggleAttribute('disabled', !n && !running)
+    folderName = await fs.name()
+    $('imFolder').textContent = folderName || 'выбрать…'
+    updGo()
   }
-  $('imPick').onclick = async () => { await fs.pick(); await showFolder() }
-  void showFolder()
+  const isDone = (t: { name: string; key: string }) => done.has(t.key) || inFolder.has(t.name)
+  function paint(t: Tile) {
+    t.el.classList.toggle('sel', sel.has(t.h))
+    t.el.classList.toggle('done', t.done)
+  }
+  function markDone() { for (const t of tiles) { t.done = isDone(t); paint(t) } }
 
-  const setRunning = (r: boolean) => {
-    running = r
-    $('imGo').textContent = r ? 'Остановить' : 'Подключиться и скачать'
-    $('imGo').classList.toggle('rec', !r)
-    $('imPick').toggleAttribute('disabled', r)
-    ;($('imHost') as HTMLInputElement).disabled = r
-    modeSel.disabled = r
+  $('imPick').onclick = async () => { if (busy) return; await fs.pick(); await showFolder(); inFolder = new Set(await fs.list()); markDone() }
+
+  /** Loads info and thumbnails for the next page of pictures (JPEG only). */
+  async function loadMore(): Promise<void> {
+    const my = gen
+    const end = Math.min(handles.length, shown + PAGE)
+    $('imMore').classList.add('hid')
+    for (let i = shown; i < end; i++) {
+      if (my !== gen) return
+      const h = handles[i]
+      const oi = await cam.objInfo(h).catch(() => null)
+      if (my !== gen) return
+      if (!oi || !oi.jpeg) continue
+      const el = document.createElement('button')
+      el.className = 't'
+      const label = document.createElement('b'); label.textContent = oi.name.replace(/\.[^.]+$/, '')
+      el.append(document.createElement('i'), label)
+      const t: Tile = { h, name: oi.name, date: oi.date, key: oi.name + '|' + oi.date, done: false, el }
+      t.done = isDone(t)
+      el.onclick = () => { if (sel.has(h)) sel.delete(h); else sel.add(h); paint(t); updGo() }
+      tiles.push(t); paint(t); grid.appendChild(el)
+      if (oi.thumb) {
+        const th = await cam.thumb(h).catch(() => null)
+        if (th && my === gen) {
+          const img = document.createElement('img')
+          img.src = URL.createObjectURL(new Blob([th as BlobPart], { type: 'image/jpeg' }))
+          el.prepend(img)
+        }
+      }
+    }
+    shown = end
+    $('imMore').classList.toggle('hid', shown >= handles.length)
+    status(`${tiles.length} JPEG · новых: ${tiles.filter(t => !t.done).length}`)
   }
 
-  async function download(h: number, name: string, inFolder: Set<string>): Promise<boolean> {
-    const tok = await fs.begin(name, 'image/jpeg')
-    if (!tok) throw new Error('не удалось создать файл в папке')
+  async function load(): Promise<void> {
+    gen++; sel.clear(); tiles = []; shown = 0; grid.innerHTML = ''; updGo()
+    status('Читаю карту…')
+    inFolder = new Set(await fs.list().catch(() => [] as string[]))
+    handles = await cam.listObjects().catch(() => [] as number[])
+    if (!handles.length) { status('Нет снимков, доступных по этому подключению.'); return }
+    await loadMore()
+  }
+
+  async function copy(t: { h: number; name: string; key: string }): Promise<boolean> {
+    const tok = await fs.begin(t.name, 'image/jpeg')
+    if (!tok) { status('Не удалось создать файл в папке.'); return false }
     let wrote = true
-    const ok = await imp.importGet(h, async (part, got, total) => {
-      if (!await fs.append(tok, part)) wrote = false
-      bar(got / total)
-    })
+    const ok = await cam.fetchObject(t.h, async (part, got, total) => { if (!await fs.append(tok, part)) wrote = false; bar(got / total) })
     const closed = await fs.end(tok)
-    if (ok && wrote && closed) { inFolder.add(name); return true }
+    bar(null)
+    if (ok && wrote && closed) { done.add(t.key); inFolder.add(t.name); saveDone(); log('Импорт: ' + t.name); return true }
+    log('Импорт: не удалось скачать ' + t.name)
     return false
   }
 
-  /**
-   * Walks the card from the newest picture down and downloads every JPEG not taken yet.
-   * Stops after a long run of pictures already downloaded (the older part is done).
-   */
-  async function pass(total: number, inFolder: Set<string>): Promise<number> {
-    let got = 0, seenRun = 0
-    for (let h = total; h >= 1 && !stopReq; h--) {
-      const oi = await imp.importInfo(h)
-      if (!oi) continue
-      if (!oi.jpeg) continue
-      const key = oi.name + '|' + oi.date
-      if (done.has(key) || inFolder.has(oi.name)) { done.add(key); if (++seenRun >= 40) break; continue }
-      seenRun = 0
-      status(`Скачиваю ${oi.name}…`)
-      if (await download(h, oi.name, inFolder)) { done.add(key); saveDone(); got++; log('Импорт: ' + oi.name) }
-      else log('Импорт: не удалось скачать ' + oi.name)
-      bar(null)
+  $('imGo').onclick = async () => {
+    if (busy || !sel.size) return
+    if (!folderName) { await fs.pick(); await showFolder(); if (!folderName) return }
+    busy = true; updGo()
+    const list = tiles.filter(t => sel.has(t.h))
+    let n = 0
+    for (const t of list) {
+      status(`Копирую ${t.name} (${n + 1} из ${list.length})…`)
+      if (await copy(t)) { n++; t.done = true; sel.delete(t.h); paint(t) }
     }
-    saveDone()
-    return got
+    busy = false; updGo()
+    status(`Скопировано: ${n} из ${list.length}.`)
   }
 
-  async function markAll(total: number, inFolder: Set<string>): Promise<void> {
-    for (let h = total; h >= 1 && !stopReq; h--) {
-      const oi = await imp.importInfo(h)
-      if (oi) { done.add(oi.name + '|' + oi.date); inFolder.add(oi.name) }
-      if (h % 20 === 0) { status(`Отмечаю снимки на карте: ${total - h} из ${total}`); bar((total - h) / total) }
-    }
-    bar(null); saveDone()
-  }
-
-  /** Hotspot / access point: wait for the camera, then copy every new JPEG it reports. */
-  async function runAp(): Promise<void> {
-    const net = netApi()!
-    stopReq = false; setRunning(true)
-    status('Жду камеру… На камере выберите профиль «съёмка с привязкой» с точкой доступа телефона.')
-    try {
-      const inv = await net.invite!(120_000).catch(e => ({ error: String((e as Error).message ?? e) })) as { ip: string; port: number; name: string; raw?: string } | { error: string }
-      if (stopReq) return
-      if ('error' in inv) { status('Камера не ответила: ' + inv.error); return }
-      log(`Импорт: камера ${inv.name} ${inv.ip}:${inv.port}`); if (inv.raw) log('Импорт invite: ' + inv.raw.replace(/\r?\n/g, ' | '))
-      status(`Камера найдена (${inv.ip}), подключаюсь…`)
-      const r = await imp.connectWifiTether(net, inv.ip, inv.port || 55740)
-      if (!r.ok) { status(`[${window.MyFujiApp?.version?.() ?? ''}] Не удалось подключиться: ` + r.error + (inv.raw ? ' · Камера сообщила: ' + inv.raw.replace(/\0/g, '').replace(/\r?\n/g, ' | ') : '')); return }
-      const inFolder = new Set(await fs.list())
-      const seen = new Set<number>(await imp.tetherHandles())
-      let got = 0
-      status(`Подключено: ${imp.modelName}. Снимайте — новые JPEG сразу попадут в папку.`)
-      while (!stopReq) {
-        const hs = await imp.tetherHandles()
-        for (const h of hs) {
-          if (seen.has(h) || stopReq) continue
-          seen.add(h)
-          let tok = ''
-          const res = await imp.tetherFetch(h, async name => {
-            if (inFolder.has(name)) return false
-            status(`Скачиваю ${name}…`)
-            tok = await fs.begin(name, 'image/jpeg'); return !!tok
-          }, async (part, d, t) => { await fs.append(tok, part); bar(d / t) })
-          bar(null)
-          if (tok) { const closed = await fs.end(tok); if (res?.ok && closed) { got++; inFolder.add(res.name); log('Импорт: ' + res.name) } }
-          status(`На связи с камерой. Скачано за сеанс: ${got}.`)
-        }
-        await new Promise(r => setTimeout(r, 1500))
-      }
-    } catch (e) {
-      log('Импорт: ' + String((e as Error).message ?? e))
-      status('Связь с камерой прервалась: ' + String((e as Error).message ?? e))
-    } finally {
-      bar(null)
-      await imp.disconnect().catch(() => {})
-      setRunning(false)
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.imsel button')) {
+    b.onclick = () => {
+      const m = b.dataset.sel
+      sel.clear()
+      if (m === 'all') tiles.forEach(t => sel.add(t.h))
+      if (m === 'new') tiles.filter(t => !t.done).forEach(t => sel.add(t.h))
+      tiles.forEach(paint); updGo()
     }
   }
+  $('imMore').onclick = () => { void loadMore() }
 
-  async function run(): Promise<void> {
-    const host = ($('imHost') as HTMLInputElement).value.trim() || '192.168.0.1'
-    localStorage.setItem(K_HOST, host)
-    stopReq = false; setRunning(true)
-    status('Подключение… Если камера спросит — подтвердите на ней.')
-    try {
-      const r = await imp.connectWifiImport(netApi()!, host, () => status('Подтвердите подключение на экране камеры…'))
-      if (!r.ok) {
-        await info('Не удалось подключиться', `<p>${esc(r.error)}</p><p class="mute">Телефон должен быть подключён к Wi-Fi камеры (сеть FUJIFILM-X-H2-…), камера — в режиме беспроводной связи со смартфоном. Адрес камеры: ${esc(host)}.</p>`)
-        return
-      }
-      const inFolder = new Set(await fs.list())
-      let total = await imp.importTotal()
-      status(`Подключено: ${imp.modelName}. Снимков на карте: ${total}.`)
-      if (!done.size && total > 0) {
-        const how = await modal('Первый импорт', `<p>На карте ${total} снимков. Что скачать?</p><p class="mute">Дальше приложение будет скачивать только новые снимки.</p>`,
-          [{ label: 'Отмена', value: '' }, { label: 'Только новые', value: 'new' }, { label: 'Все JPEG', primary: true, value: 'all' }])
-        if (!how) return
-        if (how === 'new') await markAll(total, inFolder)
-      }
-      let got = await pass(total, inFolder)
-      status(got ? `Скачано новых снимков: ${got}.` : 'Новых снимков нет.')
-      while (watchBox.checked && !stopReq) {
-        await new Promise(r => setTimeout(r, 4000))
-        if (stopReq) break
-        const t = await imp.importTotal()
-        if (t > total || t < total) {
-          total = t
-          const n = await pass(total, inFolder)
-          got += n
-        }
-        status(`Слежу за новыми снимками. Скачано за сеанс: ${got}.`)
-      }
-    } catch (e) {
-      log('Импорт: ' + String((e as Error).message ?? e))
-      status('Связь с камерой прервалась: ' + String((e as Error).message ?? e))
-    } finally {
-      bar(null)
-      await imp.disconnect().catch(() => {})
-      setRunning(false)
-      if (!stopReq && $('imStatus').textContent?.startsWith('Слежу')) status('Отключено.')
+  /** Авто: watch for new pictures and copy each new JPEG as soon as it appears. */
+  async function autoTick(): Promise<void> {
+    if (!auto.checked || !cam.connected || busy || !folderName) return
+    const hs = await cam.listObjects().catch(() => null)
+    if (!hs) return
+    const known = new Set(handles)
+    const fresh = hs.filter(h => !known.has(h))
+    if (!fresh.length) return
+    busy = true; updGo()
+    for (const h of fresh.reverse()) {
+      const oi = await cam.objInfo(h).catch(() => null)
+      if (!oi || !oi.jpeg) continue
+      const t = { h, name: oi.name, key: oi.name + '|' + oi.date }
+      if (isDone(t)) continue
+      status(`Новый снимок: ${oi.name}…`)
+      await copy(t)
     }
+    busy = false
+    await load()
   }
+  const setAuto = async () => {
+    localStorage.setItem(K_AUTO, auto.checked ? '1' : '0')
+    clearInterval(autoTimer)
+    if (auto.checked && !folderName) { await fs.pick(); await showFolder(); if (!folderName) { auto.checked = false; return } }
+    if (auto.checked && cam.connected) autoTimer = window.setInterval(() => { void autoTick() }, 3000)
+  }
+  auto.onchange = () => { void setAuto() }
 
-  $('imGo').onclick = () => {
-    if (running) { stopReq = true; status('Останавливаю…'); void netApi()!.inviteCancel?.().catch(() => {}); return }
-    void (modeSel.value === 'ap' ? runAp() : run())
+  void showFolder()
+
+  function refresh(): void {
+    const on = cam.connected
+    $('imOff').classList.toggle('hid', on)
+    $('imOn').classList.toggle('hid', !on)
+    if (on) { void load(); void setAuto() }
+    else { gen++; clearInterval(autoTimer); grid.innerHTML = ''; tiles = []; sel.clear(); handles = [] }
   }
-  $('imReset').onclick = async () => {
-    const ok = await modal('Сбросить список скачанного', '<p>Приложение забудет, какие снимки уже скачаны. Файлы в папке не удаляются: снимки с теми же именами всё равно будут пропущены.</p>',
-      [{ label: 'Отмена', value: '' }, { label: 'Сбросить', primary: true, value: 'y' }])
-    if (ok) { done.clear(); saveDone(); status('Список скачанного очищен.') }
-  }
+  refresh()
+  return { refresh }
 }

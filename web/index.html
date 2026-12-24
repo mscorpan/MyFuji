@@ -183,7 +183,7 @@ body.t-import .cur{display:none}
       <p class="mute" id="shFile" style="font-size:12px;margin:6px 0 0"></p>
       <div class="row"><button id="shSave">Сохранить снимок</button><button id="shView">Показать крупно</button></div>
     </div>
-    <p class="mute" style="font-size:12px;margin:14px 0 0">Для живого вида и спуска затвора в камере: Настройка → Настройка подключения → Настройка соединения USB → <b>USB TETHER SHOOTING AUTO</b> (съёмка с привязкой). Для записи пресетов — обратно на USB RAW CONV./BACKUP RESTORE. Касание по кадру переносит точку фокуса туда, где вы нажали. Снимки сохраняются и на карту камеры. Wi-Fi пока не поддерживается.</p>
+    <p class="mute" style="font-size:12px;margin:14px 0 0">Для живого вида и спуска затвора в камере: Настройка → Настройка подключения → Настройка соединения USB → <b>USB TETHER SHOOTING AUTO</b> (съёмка с привязкой). Для записи пресетов — обратно на USB RAW CONV./BACKUP RESTORE. Касание по кадру переносит точку фокуса туда, где вы нажали. Снимки сохраняются и на карту камеры.</p>
   </div>
 
   <div class="pane" id="pane-presets">
@@ -199,7 +199,6 @@ body.t-import .cur{display:none}
     </div>
     <div class="row">
       <button id="btnRecipe">Готовый рецепт</button>
-      <button id="btnLut">Библиотека LUT</button>
     </div>
     <div class="row">
       <button id="btnExport">Сохранить в файл</button>
@@ -275,11 +274,11 @@ details[open] summary::after{transform:rotate(-135deg)}
     </details>
 
     <div class="write">
-      <select id="wSlot" aria-label="Слот"></select>
-      <button id="btnWrite" class="rec" disabled>Записать в камеру</button>
-      <span id="writeHint" class="mute"></span>
+      <select id="wSlot" aria-label="Слот" class="hid"></select>
+      <button id="btnWrite" class="rec hid" disabled>Записать в камеру</button>
+      <span id="writeHint" class="mute hid"></span>
       <a id="fkLink" href="#" target="_blank" rel="noopener">Открыть в FilmKit</a>
-      <button id="btnDel" style="flex:0 0 auto;margin-left:auto">Удалить пресет</button>
+      <button id="btnDel" class="hid">Удалить пресет</button>
     </div>
    </div>
   </div>
@@ -316,21 +315,23 @@ td button{min-height:30px;padding:0 8px;font-size:12px}
   </div>
 
   <div class="pane hid" id="pane-import">
-    <p id="imStatus" style="margin:0 0 4px;font-size:14px">Снимки JPEG с камеры по Wi-Fi — в выбранную папку.</p>
-    <progress id="imBar" class="hid" max="1" value="0" style="width:100%"></progress>
-    <div class="fl" style="margin-top:10px">Папка для снимков
-      <div class="row" style="margin-top:4px;align-items:center"><span id="imFolder" style="flex:1;word-break:break-all">не выбрана</span><button id="imPick">Выбрать папку</button></div>
+    <div id="imOff" class="imempty">
+      <p>Подключите камеру кнопкой «Подключить» вверху — здесь появятся снимки с карты.</p>
     </div>
-    <div class="row"><button id="imGo" class="rec">Подключиться и скачать</button></div>
-    <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:14px"><input type="checkbox" id="imWatch"> Оставаться на связи и скачивать новые снимки сразу</label>
-    <div class="fl" style="margin-top:10px">Как подключена камера
-      <select id="imMode"><option value="ap">Через точку доступа телефона (съёмка с привязкой)</option><option value="direct">Wi-Fi камеры (беспроводная связь со смартфоном)</option></select>
+    <div id="imOn" class="hid">
+      <div class="imbar">
+        <button class="imfolder" id="imPick" title="Папка для снимков"><span class="mute">Папка</span> <span id="imFolder">не выбрана</span></button>
+        <label class="tgl" title="Скачивать каждый новый снимок сразу"><input type="checkbox" id="imAuto"><span></span>Авто</label>
+      </div>
+      <div class="imbar">
+        <div class="seg imsel"><button data-sel="new">Новые</button><button data-sel="all">Все</button><button data-sel="none">Сбросить</button></div>
+        <button class="p" id="imGo" disabled>Импорт</button>
+      </div>
+      <p id="imStatus" class="mute imstatus"></p>
+      <progress id="imBar" class="hid" max="1" value="0"></progress>
+      <div id="imGrid" class="imgrid"></div>
+      <button id="imMore" class="hid immore">Показать ещё</button>
     </div>
-    <div class="fl" id="imHostBox" style="margin-top:10px">Адрес камеры
-      <input id="imHost" inputmode="decimal" autocomplete="off" placeholder="192.168.0.1">
-    </div>
-    <div class="row"><button id="imReset">Сбросить список скачанного</button></div>
-    <p class="mute" style="font-size:12px;margin:14px 0 0">Скачиваются только JPEG в полном размере, RAW остаются на карте. <b>Точка доступа телефона:</b> на камере профиль подключения «съёмка с привязкой» по беспроводной сети с точкой доступа телефона; нажмите «Подключиться и скачать» — камера сама найдёт приложение, и каждый новый снимок будет сразу копироваться в папку. <b>Wi-Fi камеры:</b> телефон подключён к сети FUJIFILM-X-H2-…, скачиваются снимки с карты; XApp в это время закрыт.</p>
   </div>
 
   <div class="pane hid" id="pane-camera">
@@ -357,6 +358,32 @@ td button{min-height:30px;padding:0 8px;font-size:12px}
 </div>
 
 <style>
+.imempty{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:8px 0;color:var(--mute)}
+.imbar{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.imbar .seg{margin:0;flex:1}
+.imfolder{flex:1;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.imstatus{font-size:12px;margin:0 0 8px;min-height:16px}
+#imBar{width:100%;height:4px;margin-bottom:8px}
+.imgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
+.imgrid .t{position:relative;aspect-ratio:3/2;border-radius:6px;overflow:hidden;background:var(--p2);border:2px solid transparent;padding:0;min-height:0}
+.imgrid .t img{width:100%;height:100%;object-fit:cover;display:block}
+.imgrid .t.sel{border-color:var(--hi)}
+.imgrid .t.done img{opacity:.45}
+.imgrid .t i{position:absolute;right:4px;top:4px;width:18px;height:18px;border-radius:50%;border:1.5px solid #fff;background:rgba(0,0,0,.35);font-style:normal}
+.imgrid .t.sel i{background:var(--hi);border-color:var(--hi)}
+.imgrid .t.sel i::after{content:"";position:absolute;left:5px;top:2px;width:4px;height:8px;border:solid #111;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.imgrid .t b{position:absolute;left:4px;bottom:3px;font-size:10px;font-weight:500;color:#fff;text-shadow:0 1px 2px #000}
+.immore{width:100%;margin-top:10px}
+#edPanel label.tgl,.tgl{flex:none;display:inline-flex;flex-direction:row;margin:0;align-items:center;gap:8px;font-size:13px;color:var(--mute);cursor:pointer;user-select:none;white-space:nowrap}
+.tgl input{position:absolute;opacity:0;width:0;height:0}
+.tgl span{flex:none;position:relative;width:34px;height:20px;border-radius:10px;background:var(--p3);transition:background .15s}
+.tgl span::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:var(--mute);transition:transform .15s,background .15s}
+.tgl input:checked+span{background:var(--hi)}
+.tgl input:checked+span::after{transform:translateX(14px);background:#111}
+.tgl input:focus-visible+span{outline:2px solid var(--hi);outline-offset:2px}
+.conn{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+.conn button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:10px 14px;min-height:56px}
+.conn button small{color:var(--mute);font-size:12px;font-weight:400}
 .seg{display:flex;background:var(--p2);border-radius:8px;padding:3px;margin-bottom:12px}
 .seg button{flex:1;min-height:34px;border:0;background:none;color:var(--mute)}
 .seg button.on{background:var(--p3);color:var(--ink)}
