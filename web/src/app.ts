@@ -18,6 +18,8 @@ import { listLuts, getLut, deleteLuts, importFiles, type LutMeta } from './lutli
 import { MENU, type MItem } from './menu.ts'
 import { drawReference } from './refimg.ts'
 import { importSupported, initImporter } from './importer.ts'
+import { readFujiRecipe } from './exif.ts'
+import { matchPhoto, neutralProxy, refine, describe, small, type PhotoMatch, type Suggestion } from './photofit.ts'
 import { initPhotos, getRef, setOwn, makeGlobal, removeOwn, copyOwn } from './photos.ts'
 
 // ---------- данные ----------
@@ -196,8 +198,10 @@ function showTab(t: string) {
 }
 
 /** «Пресеты» has three sources: own presets, the Leica collection and the LUT library. */
-let presSrc: 'mine' | 'leica' | 'lut' = 'mine'
+let presSrc: 'mine' | 'leica' | 'lut' | 'photo' = 'mine'
 function syncSrcPreview(onPresets: boolean) {
+  if (onPresets && presSrc === 'photo') { photoView = ph.view; renderPreview() }
+  else if (photoView) { photoView = null; renderPreview() }
   const wasLut = !!lutShown
   if (onPresets && presSrc === 'lut') { void lutRefresh(); if (lutSelId) void getLut(lutSelId).then(l => { lutShown = l; renderPreview() }) }
   else { lutShown = null; if (wasLut) renderPreview() }
@@ -207,7 +211,8 @@ $('srcSeg').addEventListener('click', e => {
   if (!b) return
   presSrc = b.dataset.src as typeof presSrc
   document.querySelectorAll<HTMLElement>('#srcSeg [data-src]').forEach(x => x.classList.toggle('on', x === b))
-  for (const n of ['mine', 'leica', 'lut']) $('src-' + n).classList.toggle('hid', n !== presSrc)
+  for (const n of ['mine', 'leica', 'lut', 'photo']) $('src-' + n).classList.toggle('hid', n !== presSrc)
+  if (presSrc === 'photo') phRender(); else if (photoView) { photoView = null; renderPreview() }
   if (presSrc !== 'leica' && collSel) { collSel = null; document.querySelectorAll('#collList .card').forEach(x => x.classList.remove('on')); $<HTMLButtonElement>('collAssign').disabled = true; renderPreview() }
   syncSrcPreview(true)
 })
@@ -366,6 +371,7 @@ function importJson(text: string) {
 const pv = $<HTMLCanvasElement>('pv')
 const pctx = pv.getContext('2d', { willReadFrequently: true })!
 let refData: ImageData | null = null
+let refBig: ImageData | null = null
 let srcData: ImageData | null = null      // исходник для приблизительного просмотра
 let srcKind: 'ref' | 'photo' = 'ref'
 let srcOwn = false
@@ -382,7 +388,9 @@ let lutSelId: string | null = null
 let lutShown: Lut | null = null           // LUT, показанный на большом фото (вкладка LUT)
 let pvTimer = 0
 
-function fitData(img: CanvasImageSource, w: number, h: number, maxW = 1200): ImageData {
+/** Preview resolution: sharp on wide and high-DPI screens, capped to keep the simulation fast */
+const prevMax = () => Math.round(Math.min(2400, Math.max(1200, ($('pv').parentElement?.clientWidth ?? 1200) * (window.devicePixelRatio || 1))))
+function fitData(img: CanvasImageSource, w: number, h: number, maxW = prevMax()): ImageData {
   const s = Math.min(1, maxW / w)
   const W = Math.round(w * s), H = Math.round(h * s)
   const c = document.createElement('canvas'); c.width = W; c.height = H
@@ -411,7 +419,7 @@ async function loadPreviewSource() {
     try { const bm = await createImageBitmap(blob); srcData = fitData(bm, bm.width, bm.height); srcKind = 'photo' }
     catch { srcData = null }
   } else srcData = null
-  if (!srcData) { refData ??= drawReference(); srcData = refData; srcKind = 'ref' }
+  if (!srcData) { const w = prevMax(); if (!refBig || refBig.width !== w) refBig = w === 1200 ? (refData ??= drawReference()) : drawReference(w, Math.round(w * 2 / 3)); srcData = refBig; srcKind = 'ref' }
   note(); renderPreview()
 }
 
@@ -420,7 +428,19 @@ function schedulePreview() {
   pvTimer = window.setTimeout(() => { exactMode ? void renderExact() : renderPreview() }, exactMode ? 500 : 40)
 }
 
+/** «Из фото» shows its own pair of images on the big preview */
+type PhotoView = { before: ImageData; after: ImageData; l: string; r: string } | null
+let photoView: PhotoView = null
+
 function renderPreview() {
+  if (photoView && !exactMode) {
+    afterData = photoView.after
+    $('pvTagR').textContent = photoView.r; $('pvTagL').textContent = photoView.l
+    $('pvNote').textContent = ph.mode === 'match' ? 'Из фото: слева — найденный рецепт (приблизительно), справа — образец.' : ph.mode === 'refine' ? 'Сверка: слева — тестовый кадр с камеры, справа — эталон пресета.' : 'Снимок, из которого прочитан рецепт.'
+    if (pv.width !== photoView.before.width || pv.height !== photoView.before.height) { pv.width = photoView.before.width; pv.height = photoView.before.height }
+    composite(); return
+  }
+  $('pvTagL').textContent = 'До'
   if (exactMode || !srcData) return
   if (collSel && !lutShown) {
     const r = collRecipe(collSel)
@@ -434,7 +454,16 @@ function renderPreview() {
   composite()
 }
 
+function fitCanvas() {
+  // scale the preview to the space it has (up or down), keeping its proportions
+  const host = pv.parentElement!
+  const cw = host.clientWidth, ch = host.clientHeight
+  if (!cw || !ch) return
+  const k = Math.min(cw / pv.width, ch / pv.height)
+  pv.style.width = `${Math.floor(pv.width * k)}px`; pv.style.height = `${Math.floor(pv.height * k)}px`
+}
 function composite() {
+  fitCanvas()
   const split = Number($<HTMLInputElement>('pvSplit').value) / 100
   const W = pv.width, H = pv.height
   const sx = Math.round(W * split)
@@ -442,8 +471,8 @@ function composite() {
     // effect on the left of the bar: dragging right reveals more of it
     pctx.drawImage(camBefore, 0, 0, W, H)
     pctx.save(); pctx.beginPath(); pctx.rect(0, 0, sx, H); pctx.clip(); pctx.drawImage(camAfter, 0, 0, W, H); pctx.restore()
-  } else if (srcData && afterData) {
-    pctx.putImageData(srcData, 0, 0)
+  } else if ((photoView?.before ?? srcData) && afterData) {
+    pctx.putImageData(photoView?.before ?? srcData!, 0, 0)
     pctx.putImageData(afterData, 0, 0, 0, 0, sx, H)
   }
   const bar = $('pvBar')
@@ -1208,6 +1237,7 @@ renderColl()
 renderList(); renderEditor(); camText(); renderSlots(); setBusy(false)
 void loadPreviewSource()
 void initPhotos(() => { thumbSrc = null; void drawThumbs(); if (!exactMode) void loadPreviewSource() })
+if (isDesktopApp) document.body.classList.add('desktop')
 if (isAndroidApp || isDesktopApp) {
   const r = document.createElement('div'); r.className = 'row'
   r.innerHTML = `<button id="btnUpd">Проверить обновления</button>`
@@ -1233,5 +1263,210 @@ if (schemeOutdated) {
     selId = lib[0].id; saveLib(); thumbSrc = null; renderList(); renderEditor(); void loadPreviewSource()
   })()
 }
+
+// ---------- «Из фото»: рецепт из снимка, подбор по фото, сверка с тестовым кадром ----------
+
+type PhMode = 'exif' | 'match' | 'refine'
+const ph: {
+  mode: PhMode; view: PhotoView
+  exif: { name: string; values: PresetUIValues; found: Set<string>; info: string; img: ImageData } | null
+  match: { name: string; ref: ImageData; blob: Blob; neutral: ImageData | null; res: PhotoMatch; pick: number } | null
+  refine: { test: ImageData; testName: string; ref: ImageData; diffs: ReturnType<typeof refine>['diffs']; sug: Suggestion[]; on: Set<number> } | null
+  history: string[]
+} = { mode: 'exif', view: null, exif: null, match: null, refine: null, history: [] }
+
+const fmtWb = (v: PresetUIValues) => (v.whiteBalance === WBMode.ColorTemp ? `${v.wbColorTemp}K` : wbName(v.whiteBalance)) + ` R${sign(v.wbShiftR)} B${sign(v.wbShiftB)}`
+function recipeRows(v: PresetUIValues, found?: Set<string>): string {
+  const mono = MONOCHROME_SIMS.has(v.filmSimulation)
+  const rows: [string, string, keyof PresetUIValues][] = [
+    ['Плёнка', simShort(v.filmSimulation), 'filmSimulation'],
+    ['ДД', DR_OPTS.find(o => o[0] === v.dynamicRange)?.[1].split(' ')[0] ?? '—', 'dynamicRange'],
+    ['ББ', fmtWb(v), 'whiteBalance'],
+    mono ? ['Тон Ч/Б', `WC ${sign(v.monoWC)} MG ${sign(v.monoMG)}`, 'monoWC'] : ['Цвет', sign(v.color), 'color'],
+    ['Светлые', sign(v.highlightTone), 'highlightTone'], ['Тени', sign(v.shadowTone), 'shadowTone'],
+    ['Резкость', sign(v.sharpness), 'sharpness'], ['Шумоподав.', sign(v.noiseReduction), 'noiseReduction'],
+    ['Чёткость', sign(v.clarity), 'clarity'], ['Зерно', GRAIN_OPTS.find(o => o[0] === v.grainEffect)?.[1] ?? '—', 'grainEffect'],
+    ['Color Chrome', EFF_OPTS[v.colorChrome]?.[1] ?? '—', 'colorChrome'], ['FX Blue', EFF_OPTS[v.colorChromeFxBlue]?.[1] ?? '—', 'colorChromeFxBlue'],
+  ]
+  return `<div class="phrows">${rows.map(([l, t, k]) => {
+    const miss = found && !found.has(k)
+    return `<div${miss ? ' class="miss"' : ''}><span>${esc(l)}</span><span>${miss ? 'нет в файле' : esc(t)}</span></div>`
+  }).join('')}</div>`
+}
+const phActions = (name: string, slot: number, primary: string) => `<div class="fl" style="margin-top:10px">Название<input id="phName" maxlength="25" value="${esc(cleanName(name) || 'ИЗ ФОТО')}"></div>
+  <div class="phact"><button class="p" id="phSave">${esc(primary)}</button>${slotSel('phSlot', slot)}<button class="rec" id="phWrite">Записать</button></div>`
+
+async function phAddPreset(values: PresetUIValues, note: string, photo?: Blob): Promise<Preset> {
+  const p: Preset = { id: uid(), name: cleanName($<HTMLInputElement>('phName').value.toUpperCase()) || 'ИЗ ФОТО', slot: Number($<HTMLSelectElement>('phSlot').value), note, values: { ...values } }
+  lib.push(p); selId = p.id; saveLib(); renderList(); renderEditor()
+  if (photo) await setOwn(p.id, photo).catch(() => {})
+  return p
+}
+async function phFinish(p: Preset, write: boolean) {
+  if (write) {
+    if (!cam.connected) { info('Камера не подключена', `<p>Пресет «${esc(p.name)}» добавлен в «Мои». Подключите камеру и нажмите «Записать в камеру».</p>`); return }
+    $<HTMLSelectElement>('wSlot').value = String(p.slot); $('btnWrite').click()
+  } else info('Пресет добавлен', `<p>«${esc(p.name)}» добавлен в «Мои» на C${p.slot}.</p>`)
+}
+
+function phPick(): Promise<File | null> {
+  const inp = $<HTMLInputElement>('phFile')
+  inp.value = ''
+  return new Promise(res => { inp.onchange = () => res(inp.files?.[0] ?? null); inp.click() })
+}
+async function phLoad(f: File): Promise<{ img: ImageData; buf: ArrayBuffer }> {
+  const buf = await f.arrayBuffer()
+  const bm = await createImageBitmap(new Blob([buf], { type: f.type || 'image/jpeg' }))
+  return { img: fitData(bm, bm.width, bm.height), buf }
+}
+function sameSize(img: ImageData, w: number, h: number): ImageData {
+  if (img.width === w && img.height === h) return img
+  const t = document.createElement('canvas'); t.width = img.width; t.height = img.height; t.getContext('2d')!.putImageData(img, 0, 0)
+  const c = document.createElement('canvas'); c.width = w; c.height = h
+  const x = c.getContext('2d')!; x.drawImage(t, 0, 0, w, h); return x.getImageData(0, 0, w, h)
+}
+function phSetView(v: PhotoView) { ph.view = v; if (presSrc === 'photo') { photoView = v; if (v) renderPreview(); else { renderPreview(); void loadPreviewSource() } } }
+
+function phRender() {
+  document.querySelectorAll<HTMLElement>('#phSeg [data-ph]').forEach(b => b.classList.toggle('on', b.dataset.ph === ph.mode))
+  const body = $('phBody')
+  if (ph.mode === 'exif') {
+    const e = ph.exif
+    body.innerHTML = e
+      ? `<div class="row" style="margin-top:4px;align-items:center"><span class="phchip">Прочитано из EXIF</span><span class="mute" style="font-size:12px;flex:1">${esc(e.info)}</span><button id="phOpen">Другой файл</button></div>
+         ${recipeRows(e.values, e.found)}
+         <p class="mute" style="font-size:12px;margin:4px 0 0">Приоритет ДД и экспозиция в рецепт не входят — проверьте их в камере.</p>
+         ${phActions(e.name, 7, 'В «Мои»')}`
+      : `<p class="mute" style="font-size:13px">Выберите JPEG, снятый любой камерой Fujifilm — свой или найденный в сети. MyFuji прочитает из файла настройки, с которыми он снят, и сделает из них пресет. Отредактированные и пересохранённые файлы часто теряют эти данные.</p>
+         <div class="row"><button class="p" id="phOpen">Выбрать JPEG</button></div>`
+  } else if (ph.mode === 'match') {
+    const m = ph.match
+    if (!m) {
+      body.innerHTML = `<p class="mute" style="font-size:13px">Выберите любое фото, которое нравится, — MyFuji подберёт ближайший рецепт Fujifilm и покажет сходство. Это оценка вида, а не исходные настройки.</p>
+        <div class="row"><button class="p" id="phOpen">Выбрать фото</button></div>`
+    } else {
+      const o = m.res.options[m.pick]
+      body.innerHTML = `<div class="row" style="margin-top:4px;align-items:center"><span class="phchip est">${m.res.paired ? 'По паре снимков' : 'Оценка по одному фото'}</span><span class="mute" style="font-size:12px;flex:1">${esc(m.name)}</span><button id="phOpen">Другое фото</button></div>
+        <div class="phscore"><div><b>${o.score}%</b><div class="mute" style="font-size:12px">сходство</div></div><div class="phpal">${m.res.stats.palette.map(c => `<span style="background:${c}"></span>`).join('')}</div></div>
+        ${recipeRows(o.values)}
+        <div class="phopts">${m.res.options.map((x, i) => `<button data-opt="${i}" class="${i === m.pick ? 'on' : ''}">${esc(simShort(x.values.filmSimulation))} ${x.score}%</button>`).join('')}</div>
+        <div class="row"><button id="phNeutral">${m.neutral ? 'Заменить нейтральный кадр' : '+ Нейтральная версия того же кадра'}</button></div>
+        <p class="mute" style="font-size:12px;margin:4px 0 0">Нейтральная версия — тот же кадр без обработки (например, Provia из того же RAW). С ней подбор точнее.</p>
+        ${phActions(m.name.replace(/\.[^.]+$/, '').toUpperCase(), 7, 'В «Мои»')}`
+    }
+  } else {
+    const p = lib.find(x => x.id === selId)
+    const r = ph.refine
+    const head = `<p class="mute" style="font-size:13px;margin:0 0 8px">Пресет: <b style="color:var(--ink)">${esc(p ? `${p.name} · C${p.slot}` : '—')}</b>. Эталон — фото этого пресета. Тестовый кадр — JPEG, снятый с ним (например, из «Импорт»).</p>`
+    if (!r) body.innerHTML = head + `<div class="row"><button class="p" id="phOpen">Выбрать тестовый кадр</button></div>`
+    else body.innerHTML = head + `<div class="row" style="align-items:center"><span class="mute" style="font-size:12px;flex:1">${esc(r.testName)}</span><button id="phOpen">Другой кадр</button></div>
+      <div class="phdiff">${r.diffs.map(d => `<span>${esc(d.label)}</span><i><b style="left:${d.value < 0 ? 50 + d.value * 50 : 50}%;width:${Math.max(3, Math.abs(d.value) * 50)}%"></b></i><span>${esc(d.note)}</span>`).join('')}</div>
+      ${r.sug.length ? `<div class="mute" style="font-size:12px">Предлагаю изменить</div><div class="phsug">${r.sug.map((x, i) => `<label class="${x.strong ? '' : 'weak'}"><input type="checkbox" data-sug="${i}"${r.on.has(i) ? ' checked' : ''}>${esc(x.label)}: ${sign(x.from)} → <b>${sign(x.to)}</b>${x.strong ? '' : ' (слабый признак)'}</label>`).join('')}</div>`
+        : '<p style="font-size:13px">Заметных отличий нет — рецепт совпадает с эталоном.</p>'}
+      <p class="mute" style="font-size:12px">Сравнивайте одну сцену при похожем свете — иначе разницу даёт освещение, а не рецепт.</p>
+      ${ph.history.length ? `<div class="mute" style="font-size:12px">История<br>${ph.history.map(esc).join('<br>')}</div>` : ''}
+      <div class="phact"><button class="p" id="phApply"${r.sug.length ? '' : ' disabled'}>Применить</button><button class="rec" id="phApplyWrite"${r.sug.length ? '' : ' disabled'}>И записать</button></div>`
+  }
+  phWire()
+}
+
+function phWire() {
+  const on = (id: string, f: () => void) => { const el = document.getElementById(id); if (el) el.onclick = f }
+  on('phOpen', () => { void phOpen() })
+  if (ph.mode === 'exif' && ph.exif) {
+    const e = ph.exif
+    on('phSave', async () => phFinish(await phAddPreset(e.values, `Из EXIF ${e.name}`), false))
+    on('phWrite', async () => phFinish(await phAddPreset(e.values, `Из EXIF ${e.name}`), true))
+  }
+  if (ph.mode === 'match' && ph.match) {
+    const m = ph.match
+    document.querySelectorAll<HTMLButtonElement>('#phBody [data-opt]').forEach(b => { b.onclick = () => { m.pick = Number(b.dataset.opt); phMatchView(); phRender() } })
+    on('phNeutral', () => { void phNeutral() })
+    const v = () => m.res.options[m.pick]
+    on('phSave', async () => phFinish(await phAddPreset(v().values, `Подбор по фото ${m.name}, ~${v().score}%`, m.blob), false))
+    on('phWrite', async () => phFinish(await phAddPreset(v().values, `Подбор по фото ${m.name}, ~${v().score}%`, m.blob), true))
+  }
+  if (ph.mode === 'refine' && ph.refine) {
+    const r = ph.refine
+    document.querySelectorAll<HTMLInputElement>('#phBody [data-sug]').forEach(c => { c.onchange = () => { const i = Number(c.dataset.sug); c.checked ? r.on.add(i) : r.on.delete(i) } })
+    const apply = (write: boolean) => {
+      const p = lib.find(x => x.id === selId); if (!p) return
+      const ch = r.sug.filter((_, i) => r.on.has(i))
+      if (!ch.length) return
+      for (const x of ch) (p.values[x.key] as number) = x.to
+      ph.history.push(`${ph.history.length + 1} · ${r.testName}: ${ch.map(x => `${x.label} ${sign(x.from)}→${sign(x.to)}`).join(', ')}`)
+      saveLib(); renderList(); renderEditor()
+      ph.refine = null; phSetView(null); phRender()
+      if (write) void phFinish(p, true)
+      else info('Пресет обновлён', `<p>«${esc(p.name)}» изменён. Снимите новый тестовый кадр и сверьте ещё раз.</p>`)
+    }
+    on('phApply', () => apply(false)); on('phApplyWrite', () => apply(true))
+  }
+}
+
+function phMatchView() {
+  const m = ph.match; if (!m) return
+  const base = m.neutral ? sameSize(m.neutral, m.ref.width, m.ref.height) : neutralProxy(m.ref, describe(small(m.ref)))
+  phSetView({ before: m.ref, after: simulate(base, m.res.options[m.pick].values), l: 'Образец', r: 'Рецепт · прибл.' })
+}
+
+async function phOpen() {
+  const f = await phPick(); if (!f) return
+  try {
+    if (ph.mode === 'exif') {
+      const { img, buf } = await phLoad(f)
+      const r = readFujiRecipe(buf)
+      if (!r) { info('Нет данных Fujifilm', '<p>В этом файле нет настроек Fujifilm: снимок сделан другой камерой или данные удалены при редактировании. Попробуйте «Подбор» — он оценит рецепт по виду фото.</p>'); return }
+      const i = r.info
+      const info2 = [i.model, i.lens, i.fnumber ? `f/${+i.fnumber.toFixed(1)}` : '', i.exposure ? (i.exposure < 1 ? `1/${Math.round(1 / i.exposure)}` : `${i.exposure}s`) : '', i.iso ? `ISO ${i.iso}` : ''].filter(Boolean).join(' · ')
+      ph.exif = { name: f.name.replace(/\.[^.]+$/, '').toUpperCase(), values: r.values, found: new Set(r.found), info: info2, img }
+      phSetView({ before: img, after: img, l: '', r: f.name })
+    } else if (ph.mode === 'match') {
+      const { img } = await phLoad(f)
+      setBusy(true, 'Подбираю рецепт…'); await new Promise(r => setTimeout(r, 30))
+      const res = matchPhoto(img)
+      setBusy(false)
+      ph.match = { name: f.name, ref: img, blob: f, neutral: null, res, pick: 0 }
+      phMatchView()
+    } else {
+      const p = lib.find(x => x.id === selId)
+      if (!p) return
+      const { img } = await phLoad(f)
+      const ref = (await getRef(p.id)).blob
+      let refImg: ImageData
+      if (ref) { const bm = await createImageBitmap(ref); refImg = fitData(bm, bm.width, bm.height) }
+      else { refData ??= drawReference(); refImg = refData }
+      const test = sameSize(img, refImg.width, refImg.height)
+      const r = refine(refImg, test, p.values)
+      ph.refine = { test, testName: f.name, ref: refImg, diffs: r.diffs, sug: r.suggest, on: new Set(r.suggest.map((x, i) => x.strong ? i : -1).filter(i => i >= 0)) }
+      phSetView({ before: refImg, after: test, l: 'Эталон', r: 'Тест · ' + f.name })
+    }
+  } catch (e) {
+    setBusy(false)
+    info('Не удалось открыть файл', `<p>${esc(String((e as Error).message ?? e))}</p>`)
+  }
+  phRender()
+}
+
+async function phNeutral() {
+  const m = ph.match; if (!m) return
+  const f = await phPick(); if (!f) return
+  const { img } = await phLoad(f)
+  const ar = (a: ImageData) => a.width / a.height
+  if (Math.abs(ar(img) - ar(m.ref)) > 0.03) { info('Другой кадр', '<p>Нейтральная версия должна быть тем же кадром, без кадрирования. Пропорции не совпадают.</p>'); return }
+  setBusy(true, 'Подбираю рецепт по паре снимков…'); await new Promise(r => setTimeout(r, 30))
+  m.neutral = img; m.res = matchPhoto(m.ref, img); m.pick = 0
+  setBusy(false); phMatchView(); phRender()
+}
+
+$('phSeg').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-ph]'); if (!b) return
+  ph.mode = b.dataset.ph as PhMode
+  const v = ph.mode === 'exif' && ph.exif ? { before: ph.exif.img, after: ph.exif.img, l: '', r: ph.exif.name }
+    : ph.mode === 'match' && ph.match ? null : ph.mode === 'refine' && ph.refine ? { before: ph.refine.ref, after: ph.refine.test, l: 'Эталон', r: 'Тест · ' + ph.refine.testName } : null
+  if (ph.mode === 'match' && ph.match) phMatchView(); else phSetView(v)
+  phRender()
+})
+
 if (importSupported()) { $('tabImport').classList.remove('hid'); importer = initImporter({ $, cam, log }) }
 log('Приложение готово. WebUSB: ' + (USBTransport.isSupported() ? 'доступен' : 'недоступен'))

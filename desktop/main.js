@@ -13,10 +13,46 @@ const WWW = path.join(__dirname, 'www')
 let win = null
 
 function createWindow() {
+  // window size: remembered bounds, else 85% of the screen it opens on
+  const { screen } = require('electron')
+  const boundsFile = path.join(app.getPath('userData'), 'window.json')
+  let saved = null
+  try { saved = JSON.parse(fs.readFileSync(boundsFile, 'utf8')) } catch {}
+  const area = screen.getPrimaryDisplay().workAreaSize
+  const visible = saved && screen.getAllDisplays().some(d => {
+    const b = d.workArea
+    return saved.x >= b.x - 50 && saved.y >= b.y - 50 && saved.x < b.x + b.width - 100 && saved.y < b.y + b.height - 100
+  })
   win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 900, minHeight: 600,
+    width: visible ? saved.width : Math.round(Math.min(area.width * 0.85, 2400)),
+    height: visible ? saved.height : Math.round(area.height * 0.85),
+    x: visible ? saved.x : undefined, y: visible ? saved.y : undefined,
+    minWidth: 900, minHeight: 600,
     backgroundColor: '#0f0f11', title: 'MyFuji', autoHideMenuBar: true,
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#17171a', symbolColor: '#ececef', height: 52 },
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false },
+  })
+  if (visible && saved.max) win.maximize()
+  const saveBounds = () => { try { fs.writeFileSync(boundsFile, JSON.stringify({ ...win.getNormalBounds(), max: win.isMaximized() })) } catch {} }
+  win.on('close', saveBounds)
+  // Ctrl + / Ctrl - / Ctrl 0: interface scale, remembered
+  const zoomFile = path.join(app.getPath('userData'), 'zoom.txt')
+  win.webContents.on('did-finish-load', () => {
+    let z = 1
+    try { z = Number(fs.readFileSync(zoomFile, 'utf8')) || 1 } catch {}
+    win.webContents.setZoomFactor(z)
+  })
+  win.webContents.on('before-input-event', (e, inp) => {
+    if (!inp.control || inp.type !== 'keyDown') return
+    const k = inp.key
+    let z = win.webContents.getZoomFactor()
+    if (k === '=' || k === '+') z = Math.min(2, Math.round((z + 0.1) * 10) / 10)
+    else if (k === '-') z = Math.max(0.7, Math.round((z - 0.1) * 10) / 10)
+    else if (k === '0') z = 1
+    else return
+    e.preventDefault()
+    win.webContents.setZoomFactor(z)
+    try { fs.writeFileSync(zoomFile, String(z)) } catch {}
   })
   win.loadURL('app://myfuji/index.html')
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })

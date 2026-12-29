@@ -47,7 +47,17 @@ header .sp{flex:1}
 #camStatus.on .dot{background:#4cc38a}
 #camStatus.on{color:var(--ink)}
 header button{min-height:34px}
-.work{display:grid;grid-template-columns:minmax(0,1fr) 360px;min-height:0}
+/* Windows app: the header is the title bar (window buttons drawn by the system on the right) */
+body.desktop header{-webkit-app-region:drag;padding-right:150px}
+body.desktop header button,body.desktop header select,body.desktop header a{-webkit-app-region:no-drag}
+/* large, high-resolution screens (e.g. 3440×1440 ultrawide, 4K) */
+@media (min-width:2200px) and (min-height:1200px){
+  body{font-size:15px}
+  .app{grid-template-rows:56px minmax(0,1fr)}
+  .stage{padding:24px 32px}
+  .pane{padding:18px 22px 28px}
+}
+.work{display:grid;grid-template-columns:minmax(0,1fr) clamp(360px,24vw,640px);min-height:0}
 @media(max-width:899px){.work{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}}
 </style>
 <div class="app">
@@ -63,7 +73,7 @@ header button{min-height:34px}
 <style>
 .stage{display:flex;flex-direction:column;min-height:0;padding:16px;gap:10px}
 .pv{position:relative;flex:1;min-height:200px;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:ew-resize}
-.pv canvas{max-width:100%;max-height:100%;display:block;border-radius:4px}
+.pv canvas{max-width:100%;max-height:100%;display:block;border-radius:4px;flex:none}
 .pv .tag{position:absolute;top:10px;padding:3px 9px;border-radius:6px;background:rgb(0 0 0 / .55);color:#fff;font-size:12px;pointer-events:none}
 .pv .fmark{position:absolute;width:64px;height:48px;margin:-24px 0 0 -32px;border:2px solid #fff;border-radius:4px;box-shadow:0 0 0 1px rgb(0 0 0 / .5);pointer-events:none}.pv .fmark.ok{border-color:#3ecf6e}.pv .fmark.bad{border-color:var(--rec)}
 .pv.shoot{cursor:crosshair}
@@ -152,7 +162,7 @@ body.t-import .cur{display:none}
   </div>
 
 <style>
-.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 @media(max-width:899px){.grid2{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
 .card{display:flex;flex-direction:column;gap:6px;padding:0;border:0;background:none;text-align:left;min-height:0}
 .card:hover{background:none}
@@ -186,7 +196,7 @@ body.t-import .cur{display:none}
   </div>
 
   <div class="pane" id="pane-presets">
-    <div class="seg" id="srcSeg"><button data-src="mine" class="on">Мои</button><button data-src="leica">Leica</button><button data-src="lut">LUT</button></div>
+    <div class="seg" id="srcSeg"><button data-src="mine" class="on">Мои</button><button data-src="leica">Leica</button><button data-src="lut">LUT</button><button data-src="photo">Из фото</button></div>
     <div id="src-mine">
     <div class="grid2" id="presetList"></div>
     <div class="row">
@@ -238,6 +248,11 @@ body.t-import .cur{display:none}
       <button id="lutDelCat">Удалить категорию</button>
     </div>
     <p class="mute" style="font-size:12px;margin:12px 0 0">Справа на фото — точный вид LUT. Камера не принимает LUT для фото, поэтому «Сделать пресет» подбирает ближайший рецепт Fujifilm и показывает сходство. Категории — папки, из которых добавлены файлы. На планшете удобнее добавить всю библиотеку одним ZIP-архивом.</p>
+    </div>
+    <div id="src-photo" class="hid">
+      <div class="seg" id="phSeg"><button data-ph="exif" class="on">Из снимка</button><button data-ph="match">Подбор</button><button data-ph="refine">Сверка</button></div>
+      <input type="file" id="phFile" accept="image/jpeg,image/png,image/webp" class="hid">
+      <div id="phBody"></div>
     </div>
   </div>
 
@@ -359,6 +374,33 @@ td button{min-height:30px;padding:0 8px;font-size:12px}
 </div>
 
 <style>
+.phrows{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:16px;font-size:13px;margin:8px 0}
+.phrows div{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.phrows span:first-child{color:var(--mute)}
+.phrows .miss span:last-child{color:var(--mute)}
+.phchip{display:inline-block;font-size:12px;padding:2px 8px;border-radius:6px;background:#1f3324;color:#9fd8a8}
+.phchip.est{background:var(--p3);color:var(--ink)}
+.phscore{display:flex;align-items:center;gap:14px;margin:10px 0}
+.phscore b{font-size:30px;line-height:1}
+.phpal{display:flex;height:20px;border-radius:4px;overflow:hidden;flex:1}
+.phpal span{flex:1}
+.phopts{display:flex;gap:6px;margin:8px 0}
+.phopts button{flex:1;min-height:38px;font-size:12px;padding:0 6px}
+.phopts button.on{border-color:var(--hi)}
+.phact{display:flex;gap:8px;margin-top:12px;align-items:center}
+.phact select{width:80px;flex:none}
+.phact button{flex:1}
+.phdiff{display:grid;grid-template-columns:110px minmax(0,1fr) 84px;gap:8px;align-items:center;font-size:13px;margin:8px 0}
+.phdiff i{position:relative;height:6px;border-radius:3px;background:var(--p3)}
+.phdiff i b{position:absolute;top:0;height:6px;border-radius:3px;background:var(--mute)}
+.phdiff span:last-child{text-align:right;color:var(--mute)}
+.phsug{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.phsug label{display:flex!important;flex-direction:row!important;align-items:center;gap:10px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--p1);color:var(--ink)!important;font-size:14px!important;margin:0!important;cursor:pointer}
+.phsug input{appearance:none;width:18px!important;height:18px!important;min-height:0!important;padding:0!important;margin:0;border-radius:5px;border:1.5px solid var(--mute);flex:none;display:grid;place-content:center}
+.phsug input:checked{background:var(--hi);border-color:var(--hi)}
+.phsug input:checked::after{content:"";width:4px;height:8px;border:solid #111;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.phsug label.weak{color:var(--mute)!important}
+.seg button{white-space:nowrap;padding:0 6px}
 .imempty{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:8px 0;color:var(--mute)}
 .imbar{display:flex;gap:8px;align-items:center;margin-bottom:10px}
 .imbar .seg{margin:0;flex:1}

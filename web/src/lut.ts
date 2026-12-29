@@ -69,15 +69,21 @@ const MONO_SIMS = [FilmSim.Acros, FilmSim.AcrosYe, FilmSim.AcrosR, FilmSim.Acros
 
 /** Best-fit recipe for the LUT's look on a reference image. Returns values and a 0–100 similarity score. */
 export function fitRecipe(ref: ImageData, lut: Lut): { values: PresetUIValues; score: number } {
-  const target = applyLut(ref, lut)
-  // is the LUT monochrome?
+  return fitToTarget(ref, applyLut(ref, lut), 1)[0]
+}
+
+/**
+ * Searches the Fujifilm recipe whose simulation turns `src` into `target` (same frame).
+ * Returns the `top` best recipes, each optimised for its own film simulation.
+ */
+export function fitToTarget(src: ImageData, target: ImageData, top = 3): { values: PresetUIValues; score: number }[] {
   let chroma = 0
   for (let i = 0; i < target.data.length; i += 4) { const d = target.data; chroma += Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) }
   const mono = chroma / (target.data.length / 4) < 6
   const base: PresetUIValues = { ...PRESET_DEFAULTS, whiteBalance: 2, dynamicRange: 0 }
-  const E = (v: PresetUIValues) => err(simulate(ref, v), target)
+  const E = (v: PresetUIValues) => err(simulate(src, v), target)
 
-  const ranked = (mono ? MONO_SIMS : COLOR_SIMS).map(s => { const v = { ...base, filmSimulation: s }; return { v, e: E(v) } }).sort((a, b) => a.e - b.e).slice(0, 3)
+  const ranked = (mono ? MONO_SIMS : COLOR_SIMS).map(s => { const v = { ...base, filmSimulation: s }; return { v, e: E(v) } }).sort((a, b) => a.e - b.e).slice(0, Math.max(3, top + 1))
   const steps: [keyof PresetUIValues, number[]][] = [
     ['highlightTone', [-2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 3, 4]],
     ['shadowTone', [-2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 3, 4]],
@@ -87,7 +93,7 @@ export function fitRecipe(ref: ImageData, lut: Lut): { values: PresetUIValues; s
     ['colorChrome', [0, 1, 2]], ['colorChromeFxBlue', [0, 1, 2]], ['dynamicRange', [0, 2, 3]],
     ['monoWC', [-9, -6, -3, 0, 3, 6, 9]], ['monoMG', [-6, -3, 0, 3, 6]],
   ]
-  let best = ranked[0]
+  const out: { v: PresetUIValues; e: number }[] = []
   for (const start of ranked) {
     let v = { ...start.v }, e = start.e
     for (let pass = 0; pass < 2; pass++) {
@@ -102,7 +108,8 @@ export function fitRecipe(ref: ImageData, lut: Lut): { values: PresetUIValues; s
         }
       }
     }
-    if (e < best.e) best = { v, e }
+    out.push({ v, e })
   }
-  return { values: best.v, score: Math.max(0, Math.round(100 * (1 - best.e / 0.25))) }
+  out.sort((a, b) => a.e - b.e)
+  return out.slice(0, top).map(b => ({ values: b.v, score: Math.max(0, Math.round(100 * (1 - b.e / 0.25))) }))
 }

@@ -64,7 +64,9 @@ jobs:
 
       - name: Collect APK
         if: ${{ env.HAS_KEY == 'true' }}
-        run: cp android/app/build/outputs/apk/release/app-release.apk MyFuji.apk
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk MyFuji.apk
+          sha256sum MyFuji.apk | cut -d' ' -f1 > MyFuji.apk.sha256
 
       - name: Publish release (used by in-app auto-update)
         if: ${{ env.HAS_KEY == 'true' }}
@@ -73,7 +75,9 @@ jobs:
           tag_name: v${{ github.run_number }}
           name: "1.0.${{ github.run_number }}"
           body: ${{ github.event.head_commit.message }}
-          files: MyFuji.apk
+          files: |
+            MyFuji.apk
+            MyFuji.apk.sha256
           make_latest: true
 
       - name: Upload web app for GitHub Pages
