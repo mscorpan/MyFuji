@@ -79,11 +79,16 @@ export function fitRecipe(ref: ImageData, lut: Lut): { values: PresetUIValues; s
 export function fitToTarget(src: ImageData, target: ImageData, top = 3): { values: PresetUIValues; score: number }[] {
   let chroma = 0
   for (let i = 0; i < target.data.length; i += 4) { const d = target.data; chroma += Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) }
-  const mono = chroma / (target.data.length / 4) < 6
+  const avgChroma = chroma / (target.data.length / 4)
+  const mono = avgChroma < 6
+  // toned black-and-white (sepia, selenium, cyanotype…): try monochrome sims too and let the error decide
+  const toned = !mono && avgChroma < 30
   const base: PresetUIValues = { ...PRESET_DEFAULTS, whiteBalance: 2, dynamicRange: 0 }
   const E = (v: PresetUIValues) => err(simulate(src, v), target)
 
-  const ranked = (mono ? MONO_SIMS : COLOR_SIMS).map(s => { const v = { ...base, filmSimulation: s }; return { v, e: E(v) } }).sort((a, b) => a.e - b.e).slice(0, Math.max(3, top + 1))
+  const all = (mono ? MONO_SIMS : toned ? [...COLOR_SIMS, ...MONO_SIMS] : COLOR_SIMS).map(s => { const v = { ...base, filmSimulation: s }; return { v, e: E(v) } }).sort((a, b) => a.e - b.e)
+  const ranked = all.slice(0, Math.max(3, top + 1))
+  if (toned) for (const s of [FilmSim.Sepia, FilmSim.Monochrome]) { const x = all.find(a => a.v.filmSimulation === s); if (x && !ranked.includes(x)) ranked.push(x) }
   const steps: [keyof PresetUIValues, number[]][] = [
     ['highlightTone', [-2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 3, 4]],
     ['shadowTone', [-2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 3, 4]],
